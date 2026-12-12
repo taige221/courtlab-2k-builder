@@ -2,6 +2,10 @@
 
 选择位置、身高、体重和臂展，查看这个体型可以达到的属性和徽章，再按目标类型调整球员。身高和臂展按英尺、英寸选择，体重以磅输入。
 
+**[打开 CourtLab 在线建模扫描仪](https://courtlab-2k-builder.pages.dev/)**
+
+在线版可直接扫描体型、比较类型权重、调整联动属性，并查看徽章与破帽。剩余属性点按浏览器计算结果显示为确定值或上下界。要对新体型进一步精算模板和剩余点数，可按下方步骤启动本机服务。
+
 ## 快速开始
 
 下载并解压项目，直接用浏览器打开 `index.html`，即可离线扫描和调点。前端所需的数据随仓库提供。
@@ -36,3 +40,12 @@ node scripts/verify.cjs
 ```
 
 如已下载与本项目版本对应的参考数据集，可运行 `node scripts/verify.cjs /path/to/dataset` 对照实测样本。数据集版本和再生成命令见[数据来源](SOURCES.md#再生成与核验)。
+
+## 更新线上站点
+
+生产站点使用 Cloudflare Pages。维护者登录有此项目权限的 Cloudflare 账号后，在项目根目录执行以下命令，将当前版本发布到正式网址。
+
+```sh
+python3 scripts/build_pages.py
+npx wrangler@4.76.0 pages deploy .wrangler/courtlab-public --project-name courtlab-2k-builder --branch main
+```
