@@ -1,7 +1,7 @@
 /* NBA 2K27 type scanner. See SOURCES.md for score, constraint and budget conventions. */
-(() => {
+function createBuildEngine(tables) {
   "use strict";
-  const {positions, heights, scale} = globalThis.BuildData;
+  const {positions, heights, scale} = tables.BuildData;
   const defaults = { position: "SG", height: 77, weight: 215, span: 80 };
   const names = "近距离投篮 突破上篮 突破扣篮 原地扣篮 背身控制 中距离 三分 罚球 传球准确性 控球 运球速度 内线防守 外线防守 抢断 盖帽 进攻篮板 防守篮板 速度 敏捷 力量 弹跳".split(" ");
   const groups = ["终结","投射","组织","防守","篮板","身体"];
@@ -316,7 +316,7 @@
       factor:(d.lerp[1][1]-25)/(d.lerp[0][1]-25)};
     const aliases=weights.map((row,i)=>weights.findIndex((other,j)=>j<i&&row.every((v,k)=>v===other[k])));
     m.rivals=weights.map((row,t)=>weights.map((_,k)=>k).filter(k=>k!==t && aliases[k]<0));
-    const anchors=globalThis.BuildSeeds[body.height].slice().sort((a,b)=>
+    const anchors=tables.BuildSeeds[body.height].slice().sort((a,b)=>
       Math.hypot((a[0]-body.weight)/65,(a[1]-body.span)/6)-Math.hypot((b[0]-body.weight)/65,(b[1]-body.span)/6));
     m.isDefaultBody=Object.keys(defaults).every(k=>body[k]===defaults[k]);
     m.types=weights.map((row,t)=>{
@@ -345,10 +345,10 @@
         if(result) wider.push(result);
       }
       type.maxAny=wider.sort((a,b)=>points(b)-points(a))[0];
-      const cached = m.isDefaultBody ? globalThis.DefaultResults?.[t] : null;
+      const cached = m.isDefaultBody ? tables.DefaultResults?.[t] : null;
       const validCachedSixty=cached?.min60?.values && inBand(score(m,cached.min60.values).ovr,at60);
       if (!(validCachedSixty && cached.min60.certified)) {
-        const common=globalThis.CommonSixtySeeds[body.height][t];
+        const common=tables.CommonSixtySeeds[body.height][t];
         if(common) {
           const witness=project(m,common);
           const result=score(m,witness);
@@ -402,18 +402,21 @@
     }
     return matched;
   }
+  function breakerGain(weight,maxWeight,rating,cap) {
+    const weightGap=(maxWeight-weight)/maxWeight;
+    const factor=15+Math.trunc((350-14*rating)/74);
+    return Math.min(cap-rating,Math.max(1,Math.round(weightGap*factor)));
+  }
   function breakers(m,base,selected=[]) {
     const {type}=score(m,base);
     const weights=m.weights[type], maxWeight=Math.max(...weights);
     const rows=base.map((start,i)=>{
       const cap=m.caps[i];
-      const weightGap=(maxWeight-weights[i])/maxWeight;
       const requested=Number.isFinite(selected[i]) ? clamp(Math.trunc(selected[i]),0,5) : 0;
       const gains=[];
       let max=start, final=start, applied=0;
       for(let step=0;step<5;step++) {
-        const factor=15+Math.trunc((350-14*max)/74);
-        const gain=Math.min(cap-max,Math.max(1,Math.round(weightGap*factor)));
+        const gain=breakerGain(weights[i],maxWeight,max,cap);
         gains.push(gain);
         max+=gain;
         if(step<requested && gain>0) { applied++; final=max; }
@@ -424,14 +427,14 @@
     return {type,rows,counts,values:rows.map(row=>row.final),used:counts.reduce((a,b)=>a+b,0)};
   }
   function badgeReport(height,base,effective=base) {
-    const badges=globalThis.BuildBadges.map(b=>{
+    const badges=tables.BuildBadges.map(b=>{
       const eligibleHeight=height>=b.height[0] && height<=b.height[1];
       const level=v=>eligibleHeight ? b.tiers.findLastIndex(req=>qualifies(req,v)) : -1;
       const baseTierIndex=level(base), tierIndex=effective===base ? baseTierIndex : level(effective);
       return {...b,eligibleHeight,baseTierIndex,tierIndex,tier:tierNames[tierIndex] || "未达成",
         requirements:b.tiers[tierIndex] || []};
     });
-    const table=globalThis.BuildTokenThresholds[height];
+    const table=tables.BuildTokenThresholds[height];
     const tokens=Object.fromEntries(groups.map(g=>[g,table ? 0 : null]));
     if(table) table.forEach((thresholds,i)=>{
       tokens[attrs[i].group]+=thresholds.filter(r=>base[i]>=r).length;
@@ -492,7 +495,7 @@
   function bodyPotential(m) {
     const base=Array(n).fill(25);
     const ceilings=editRanges(m,base,[]).map(range=>range[1]);
-    const badges=globalThis.BuildBadges.map(badge=>{
+    const badges=tables.BuildBadges.map(badge=>{
       const fits=m.body.height>=badge.height[0] && m.body.height<=badge.height[1];
       const tiers=badge.tiers.map(req=>fits ? gateWitnesses(m,req) : []);
       const tierIndex=tiers.findLastIndex(options=>options.length);
@@ -530,5 +533,6 @@
     });
     return {ceilings,badges,joint,jointReport,takeovers};
   }
-  globalThis.BuildEngine={defaults,attrs,ranges,scan,inspect,auto,edit,planEdit,editRanges,fitToBody,score,relativeWeights,badges,breakers,badgeReport,remaining,bodyPotential};
-})();
+  return {defaults,attrs,ranges,scan,inspect,auto,edit,planEdit,editRanges,fitToBody,score,relativeWeights,badges,breakerGain,breakers,badgeReport,remaining,bodyPotential};
+}
+globalThis.BuildEngine = createBuildEngine(globalThis);

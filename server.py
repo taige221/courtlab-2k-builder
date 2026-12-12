@@ -5,6 +5,7 @@ import json
 import secrets
 import threading
 import time
+from collections import deque
 from concurrent.futures import ThreadPoolExecutor
 from http import HTTPStatus
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
@@ -21,12 +22,21 @@ except ModuleNotFoundError as exc:
 
 jobs = {}
 by_problem = {}
+superseded_jobs = deque()
+RESULT_RETENTION_SECONDS = 15 * 60
 mutex = threading.Lock()
 executor = ThreadPoolExecutor(max_workers=2)
 remaining_slots = threading.BoundedSemaphore(2)
 static_files = {"/", "/index.html", "/engine.js", "/data.js", "/seeds.js", "/badges-data.js",
                 "/default-results.js", "/SOURCES.md", "/assets/basketball.jpg",
                 "/assets/studio.js", "/assets/studio.css"}
+
+
+def prune_superseded_jobs(now):
+    # Both readers and writers call this while holding mutex.
+    while superseded_jobs and superseded_jobs[0][0] <= now:
+        _, jid = superseded_jobs.popleft()
+        del jobs[jid]
 
 
 class Handler(SimpleHTTPRequestHandler):
@@ -53,6 +63,7 @@ class Handler(SimpleHTTPRequestHandler):
             return self.json_reply(200, {"exact": Problem is not None, "remaining": Problem is not None})
         if path.startswith("/api/jobs/"):
             with mutex:
+                prune_superseded_jobs(time.monotonic())
                 job = jobs.get(path.split("/")[-1])
                 result = None if job is None else dict(job["result"])
                 if result and not result["done"]:
@@ -96,6 +107,8 @@ class Handler(SimpleHTTPRequestHandler):
         except (KeyError, ValueError, IndexError, TypeError):
             return self.json_reply(400, {"error":"请检查体型、目标类型及模板属性"})
         with mutex:
+            now = time.monotonic()
+            prune_superseded_jobs(now)
             prev_id = by_problem.get(key)
             previous = jobs.get(prev_id)
             if previous is not None:
@@ -110,7 +123,7 @@ class Handler(SimpleHTTPRequestHandler):
             jid=secrets.token_hex(12)
             duration=2*previous["limit"] if previous else 30
             if previous:
-                del jobs[prev_id]
+                superseded_jobs.append((now + RESULT_RETENTION_SECONDS, prev_id))
             initial = {"done":False,"certified":False,"values":seed,"bound":None,
                        "points":sum(seed)-525 if seed else None,"elapsed":0}
             jobs[jid]={"result":initial,"limit":duration,"start":time.monotonic()}

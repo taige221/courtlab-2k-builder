@@ -5,13 +5,13 @@
     <meta name="viewport" content="width=device-width,initial-scale=1" />
     <meta name="theme-color" content="#f7f7f4" />
     <title>CourtLab 球员建模扫描仪</title>
-    <link rel="stylesheet" href="assets/studio.css?v=body-auto-1" />
+    <link rel="stylesheet" href="assets/studio.css?v=breaker-ranking-1" />
     <script defer src="data.js"></script>
     <script defer src="seeds.js"></script>
     <script defer src="default-results.js"></script>
     <script defer src="badges-data.js?v=cap-editor-1"></script>
-    <script defer src="engine.js?v=body-auto-1"></script>
-    <script defer src="assets/studio.js?v=follow-selected-1"></script>
+    <script defer src="engine.js?v=breaker-ranking-1"></script>
+    <script defer src="assets/studio.js?v=breaker-ranking-1"></script>
   </head>
   <body>
     <svg class="sprite" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
@@ -103,6 +103,7 @@
           </h2>
           <p id="form-note" role="status" hidden></p>
           <span class="unit-tag">身高与臂展 · 英尺 / 英寸</span>
+          <button type="button" id="body-toggle" aria-controls="scan-form" aria-expanded="true" hidden><span id="compact-body-summary"></span><span>体型设置 <svg aria-hidden="true"><use href="#down"/></svg></span></button>
         </div>
         <form id="scan-form">
           <label class="field"
@@ -147,36 +148,37 @@
         </div>
         <section id="potential-view" role="tabpanel" aria-labelledby="tab-potential" tabindex="0"></section>
         <section class="types-view" id="types-view" role="tabpanel" aria-labelledby="tab-types" tabindex="0" hidden>
-            <section class="panel type-panel" aria-label="类型列表">
-              <div class="type-heading">
-                <h3>类型列表</h3>
-                <span class="number-tag" id="type-count">0</span>
-              </div>
-              <div id="type-list" class="type-list" role="group" aria-label="选择建模类型"></div>
-            </section>
             <details class="panel weight-panel" id="weight-panel" open>
               <summary>
-                <h3>属性权重</h3>
+                <h3>类型权重与破帽</h3>
                 <span id="weight-height"></span>
                 <svg aria-hidden="true"><use href="#down" /></svg>
               </summary>
               <div class="weight-content">
-                <label class="field" for="weight-type">查看类型的完整属性排名
-                  <span class="control select"><select id="weight-type"></select><svg aria-hidden="true"><use href="#down" /></svg></span>
-                </label>
-                <p class="weight-basis" id="weight-context" role="status" hidden></p>
-                <p class="weight-basis" id="weight-basis">以同身高 15 种类型的平均权重为零。绿色向右表示高于平均，橙色向左表示低于平均。</p>
-                <ol id="weight-ranking" aria-label="相对权重从高到低排名" aria-describedby="weight-basis"></ol>
-                <div class="weight-guide"><strong>维持类型与破帽</strong>
-                  <p>优先提高相对权重靠前的属性，通常更容易维持目标类型。优先提高靠后的属性，其他类型更容易反超。</p>
-                  <p>基础值相同时，该类型内原始权重越高，每段破帽通常加得越少。原始权重越低，通常加得越多。同一属性越接近体型上限，剩余破帽空间越小。</p>
+                <div class="rank-tools">
+                  <details id="type-picker">
+                    <summary><span class="sr-only">选择目标类型</span><span id="type-choice"></span><svg aria-hidden="true"><use href="#down"/></svg></summary>
+                    <div class="type-popover">
+                      <div class="type-heading"><h3>选择目标类型</h3><span class="number-tag" id="type-count">0</span></div>
+                      <div id="type-list" class="type-list" role="group" aria-label="选择建模类型"></div>
+                    </div>
+                  </details>
+                  <fieldset class="weight-sort">
+                    <legend class="sr-only">破帽收益比较方式</legend>
+                    <label><input type="radio" name="breaker-ranking" value="weight" checked><span>同起点</span></label>
+                    <label><input type="radio" name="breaker-ranking" value="current" id="rank-current"><span>当前分配</span></label>
+                  </fieldset>
                 </div>
-                <button class="weight-copy" type="button" id="copy-weight-matrix"><span id="weight-copy-label" role="status">复制完整权重矩阵</span></button>
-                <textarea id="weight-export" aria-label="完整权重矩阵，可手动复制" rows="6" readonly hidden></textarea>
+                <p class="weight-basis" id="weight-context" role="status" hidden></p>
+                <p class="weight-basis" id="weight-basis"></p>
+                <ol id="weight-ranking" aria-label="类型权重与破帽收益排名" aria-describedby="weight-basis"></ol>
                 <details class="weight-raw">
-                  <summary>原始权重与类型对比</summary>
+                  <summary>类型对比与完整权重矩阵</summary>
                   <div class="weight-raw-layout">
                     <div class="weight-settings">
+                      <label class="field" for="weight-type">单独查看类型
+                        <span class="control select"><select id="weight-type"></select><svg aria-hidden="true"><use href="#down" /></svg></span>
+                      </label>
                       <fieldset class="weight-sort">
                         <legend class="sr-only">权重排序</legend>
                         <label><input type="radio" name="weight-sort" value="desc" checked><span>从高到低</span></label>
@@ -190,6 +192,8 @@
                     </div>
                     <table id="weight-table" aria-label="属性原始权重"></table>
                   </div>
+                  <button class="weight-copy" type="button" id="copy-weight-matrix"><span id="weight-copy-label" role="status">复制完整权重矩阵</span></button>
+                  <textarea id="weight-export" aria-label="完整权重矩阵，可手动复制" rows="6" readonly hidden></textarea>
                 </details>
               </div>
             </details>

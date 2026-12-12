@@ -16,6 +16,7 @@
     { key: "max", label: "99 高投入" },
   ];
   let scan, selected, values, mode, edited, report;
+  let draftInput = null;
   let locks = [],
     steps = [],
     budget = 28,
@@ -25,6 +26,7 @@
   let scanOrder = [];
   let notice = "";
   const memory = new Map();
+  const editOwnerByCard = new Map();
   let exactService = false;
   let remainingService = false, remainingState, remainingTimer;
   const jobs = new Map();
@@ -42,7 +44,8 @@
   const topAttribute = (type) => type.weights.indexOf(Math.max(...type.weights));
   const validTemplate = (vector) => Array.isArray(vector) && vector.length === engine.attrs.length;
   function showTab(tab) {
-    const pinned = byId("scan-form").closest(".body-section").getBoundingClientRect().top <= 0;
+    const pinned = bodyPanel.getBoundingClientRect().top <= 0;
+    const ranking = tab.id === "tab-types";
     for (const button of byId("workspace-tabs").querySelectorAll('[role="tab"]')) {
       const active = button === tab;
       button.setAttribute("aria-selected", String(active));
@@ -50,11 +53,14 @@
       byId(button.getAttribute("aria-controls")).hidden = !active;
     }
     byId("view-title").textContent = tab.textContent;
-    if (pinned) byId("workspace").scrollIntoView({behavior:"instant",block:"start"});
+    bodyPanel.classList.toggle("ranking", ranking);
+    byId("body-toggle").hidden = !ranking;
+    setBodyExpanded(!ranking || !form.checkValidity());
+    byId("type-picker").open = false;
+    if (pinned || ranking) byId("workspace").scrollIntoView({behavior:"instant",block:"start"});
   }
-  function renderPotential() {
+  function renderPotential({ceilings,badges,joint,jointReport,takeovers}) {
     const witnessOpen = byId("potential-view").querySelector(".joint-build")?.open;
-    const {ceilings,badges,joint,jointReport,takeovers} = engine.bodyPotential(scan);
     const available = takeovers.filter(t=>t.reachable).length;
     const groups = attrGroups();
     const groupBlock = (title,body) => `<section class="potential-group"><h4>${escape(title)}</h4>${body}</section>`;
@@ -181,6 +187,7 @@
     if (hint) hint.textContent = "T" + type.id + " · " + typeHint(type);
   }
   function renderTypes() {
+    byId("type-choice").textContent = "T" + selected.id + (selected.name ? " · " + selected.name : "");
     const found = scanOrder.filter((type) =>
       templateModes.some((m) => validTemplate(type[m.key]))
     ).length;
@@ -224,19 +231,40 @@
     const magnitude = Math.abs(value).toFixed(2);
     return magnitude === "0.00" ? magnitude : (value > 0 ? "+" : "-") + magnitude;
   }
+  function referenceGains(weights) {
+    const maximum = Math.max(...weights);
+    return weights.map(weight => engine.breakerGain(weight, maximum, 25, 99));
+  }
   function renderWeightRanking(viewed) {
-    const differences = engine.relativeWeights(scan)[viewed.id];
-    const maximum = Math.max(...differences.map(Math.abs)) || 1;
-    const rows = differences.map((difference, index) => ({difference, index}));
-    rows.sort((a,b) => b.difference - a.difference || a.index - b.index);
-    byId("weight-ranking").innerHTML = rows.map(({difference, index}) => {
-      const displayed = signedWeight(difference);
-      const width = displayed === "0.00" ? 0 : 50 * Math.abs(difference) / maximum;
-      const raw = viewed.weights[index];
-      return `<li title="原始权重 ${raw.toFixed(2)} · 同身高均值 ${(raw-difference).toFixed(2)}">
-        <span>${escape(engine.attrs[index].name)}</span>
-        <span class="rank-plot" aria-hidden="true"><i class="${difference < 0 ? "below" : "above"}" style="width:${width}%"></i></span>
-        <b>${displayed}</b></li>`;
+    const current = byId("rank-current");
+    current.disabled = viewed.id !== report?.type;
+    if (current.disabled && current.checked)
+      byId("weight-panel").querySelector('[name="breaker-ranking"][value="weight"]').checked = true;
+
+    let basis, gains;
+    if (current.checked) {
+      gains = boost.rows.map(row => row.gains[row.applied] ?? 0);
+      basis = "当前分配 · 下一枚增量从小到大";
+      if (budget === boost.used) basis += "。预算已用完，以下为再获得一枚时的增量";
+    } else {
+      gains = referenceGains(viewed.weights);
+      basis = "统一从 25 起，上限 99 · 首枚增量从小到大";
+      if (current.disabled) basis += report ? "。查看成型 T" + report.type + " 可比较实际增量。" : "。载入基础分配后可比较实际增量。";
+    }
+    const maximum = Math.max(...gains);
+    byId("weight-basis").textContent = basis + " · 最高 +" + maximum;
+    const rows = viewed.weights.map((weight,index) => ({weight, index, gain:gains[index]}));
+    rows.sort((a,b) => (current.checked ? a.gain - b.gain : 0) || b.weight - a.weight || a.index - b.index);
+    byId("weight-ranking").innerHTML = rows.map(({weight, index, gain}) => {
+      const best = gain > 0 && gain === maximum;
+      const from = current.checked ? boost.rows[index].final : null;
+      return `<li${best ? ' class="best-gain"' : ""}>
+        <span class="rank-name">${escape(engine.attrs[index].name)}</span>
+        <strong class="rank-gain">+${gain}</strong>
+        <small>权重 ${weight.toFixed(2)}</small>
+        ${from == null ? "" : `<small class="rank-next">${from} → ${from + gain}</small>`}
+        <span class="gain-track" aria-hidden="true"><i style="width:${maximum ? 100 * gain / maximum : 0}%"></i></span>
+      </li>`;
     }).join("");
   }
   async function copyWeightMatrix() {
@@ -246,8 +274,9 @@
     const matrix = (rows, format) => engine.attrs.map((attr,i) =>
       [attr.name, ...rows.map(row => format(row[i]))].join("\t"));
     const text = [
-      feet(model.body.height) + " 相对权重（原始权重 − 同身高全部类型均值）", header, ...matrix(relative, signedWeight),
-      "", feet(model.body.height) + " 原始权重", header, ...matrix(model.weights, w => w.toFixed(2))
+      feet(model.body.height) + " 原始权重", header, ...matrix(model.weights, w => w.toFixed(2)),
+      "", "首枚破帽增量（统一从 25 起算，上限 99）", header, ...matrix(model.weights.map(referenceGains), gain => "+" + gain),
+      "", feet(model.body.height) + " 相对权重（原始权重 − 同身高全部类型均值）", header, ...matrix(relative, signedWeight)
     ].join("\n");
     const output = byId("weight-export"), label = byId("weight-copy-label");
     try {
@@ -270,8 +299,11 @@
     picker.options[0].textContent = "跟随所选类型 · T" + selected.id;
     const viewed = picker.value === "" ? selected : scan.types[Number(picker.value)];
     const context = byId("weight-context");
-    context.hidden = !actual || actual.id === selected.id;
-    context.textContent = context.hidden ? "" : "所选目标为 T" + selected.id + "，当前基础属性判定为 T" + actual.id + "。";
+    const notes = [];
+    if (viewed.id !== selected.id) notes.push("单独查看 T" + viewed.id);
+    if (actual && actual.id !== selected.id) notes.push("当前成型 T" + actual.id);
+    context.hidden = !notes.length;
+    context.textContent = notes.join(" · ");
     renderWeightRanking(viewed);
     const compare = byId("weight-compare");
     compare.disabled = !actual || viewed.id === actual.id;
@@ -297,9 +329,10 @@
     const totals = columns.map(t => `<td>${t.weights.reduce((sum,w) => sum + w, 0).toFixed(2)}</td>`).join("");
     byId("weight-table").innerHTML = `<thead><tr><th scope="col">${indices.length} 项属性</th>${headers}</tr></thead><tbody>${rows.join("")}</tbody><tfoot><tr><th scope="row">原始权重合计</th>${totals}</tr></tfoot>`;
   }
-  function selectType(type) {
+  function selectType(type, originalId = editOwnerByCard.get(type.id) ?? type.id, preserveInputs = false) {
     selected = type;
-    const saved = memory.get(type.id);
+    editOwnerByCard.set(type.id, originalId);
+    const saved = memory.get(originalId);
     if (saved) {
       ({ mode, edited, notice } = saved);
       values = saved.values?.slice() || type[mode]?.slice() || null;
@@ -308,7 +341,7 @@
       budget = saved.budget;
       if (saved.body !== scan.body) {
         const messages = [];
-        if (saved.typeId !== type.id) messages.push("新身高下 T" + saved.typeId + " 与 T" + type.id + " 同权重，已归入 T" + type.id + "。");
+        if (originalId !== type.id) messages.push("当前身高下 T" + originalId + " 与 T" + type.id + " 同权重，继续编辑 T" + originalId + " 的分配。");
         if (saved.values) {
           values = engine.fitToBody(scan, saved.values, locks);
           edited = saved.edited || !sameValues(values, type[mode]);
@@ -329,7 +362,7 @@
       notice = "";
     }
     renderTypes();
-    renderDetail();
+    renderDetail(preserveInputs);
     storeSelection();
     solveMissingMinimum();
   }
@@ -346,9 +379,8 @@
       solve();
   }
   function storeSelection() {
-    memory.set(selected.id, {
+    memory.set(editOwnerByCard.get(selected.id), {
       body: scan.body,
-      typeId: selected.id,
       values: values?.slice(),
       mode,
       edited,
@@ -364,9 +396,8 @@
       '<section class="breaker-controls" aria-labelledby="breaker-title"><div class="breaker-head"><h3 id="breaker-title">' +
       icon("bolt") +
       '破帽</h3><button class="utility" type="button" data-clear-breakers>清空破帽</button></div>' +
-      '<div class="budget-values"><label for="breaker-budget">本类型预算 <input id="breaker-budget" type="number" min="0" step="1" value="' +
-      budget +
-      '"></label><span>已用 <b id="breaker-used"></b></span><span>剩余 <b id="breaker-left"></b></span></div>' +
+      '<div class="budget-values"><label for="breaker-budget">本类型预算 <input id="breaker-budget" type="number" min="0" step="1"></label>' +
+      '<span>已用 <b id="breaker-used"></b></span><span>剩余 <b id="breaker-left"></b></span></div>' +
       "<p>点击阶梯连续分配，点击已选阶梯可从该段撤回。基础锁固定手动、联动与自动加点，破帽可单独调整。</p></section>"
     );
   }
@@ -426,6 +457,7 @@
   }
   function updateBreakerSelection(message) {
     normalizeBreakers();
+    if (byId("rank-current").checked) renderWeightPanel();
     syncRails();
     refreshBadges(byId("badge-details")?.open);
     setNotice(message);
@@ -451,6 +483,7 @@
       return;
     }
     budget = amount;
+    if (byId("rank-current").checked) renderWeightPanel();
     syncRails();
     setNotice("当前类型的破帽预算已更新。");
     storeSelection();
@@ -471,7 +504,7 @@
             ).join("");
             return `<tr class="attr-row base-row">
           <th scope="row"><button type="button" class="attr-lock" data-lock="${i}"></button><span>${name}</span></th>
-          <td class="weight ${selected.weights[i] ? "" : "zero"}">${escape(selected.weights[i])}</td>
+          <td class="weight"></td>
           <td><div class="val-editor">
             ${stepButton(-1,"−","减少")}
             <span class="rating-scale">
@@ -480,9 +513,7 @@
             </span>
             ${stepButton(1,"+","增加")}
             <input type="number" step="1" data-number="${i}" aria-label="${name}数值" aria-describedby="link-note-${i}">
-          </div></td><td data-floor="${i}">${formatFloor(report.floors[i])}</td><td class="cap">${
-              scan.caps[i]
-            }</td></tr>
+          </div></td><td data-floor="${i}"></td><td class="cap"></td></tr>
           <tr class="rail-row"><td colspan="5"><div class="rail-inner">
             <span class="rail-label">破帽阶梯</span><div class="step-rail" role="group" aria-label="${name}五段破帽">${buttons}</div>
             <span class="rail-result" data-result="${i}"></span><small class="rail-max" data-max="${i}"></small>
@@ -505,12 +536,20 @@
     );
   }
   const formatFloor = (number) => (Number.isFinite(number) ? number : "—");
+  function refreshFloors() {
+    byId("floor-caption").textContent =
+      "权重对应 T" + selected.id + "。维持下限按基础属性形成的 T" + report.type + " 逐项计算，其余属性固定。";
+    byId("detail").querySelectorAll("[data-floor]").forEach(cell => {
+      cell.textContent = formatFloor(report.floors[Number(cell.dataset.floor)]);
+    });
+  }
   function showRemaining(state) {
     const output = byId("remaining-points");
     if (!output || state !== remainingState) return;
     const exact = state.lower === state.upper;
     output.textContent = exact ? String(state.lower) : state.lower + "–" + state.upper;
-    byId("remaining-detail").textContent = exact ? "模型上限" : state.pending ? "精算中" : "可行下界–理论上界";
+    const statusText = {pending:"精算中", busy:"精算繁忙，稍后重试"};
+    byId("remaining-detail").textContent = exact ? "模型上限" : statusText[state.status] || "可行下界–理论上界";
   }
   function refreshRemaining(ranges) {
     const key = JSON.stringify([scan.body, values, locks]);
@@ -519,15 +558,25 @@
       remainingState = {key, ...engine.remaining(scan, values, locks, ranges)};
     }
     const state = remainingState;
-    if (remainingService && !state.requested && state.lower < state.upper) {
-      state.pending = state.requested = true;
+    if (remainingService && !state.status && state.lower < state.upper) {
+      state.status = "pending";
       const model = scan, base = values.slice(), fixed = locks.slice();
-      remainingTimer = setTimeout(async () => {
+      let retryDelay = 500;
+      const requestRemaining = async () => {
+        if (state !== remainingState) return;
+        state.status = "pending";
+        showRemaining(state);
         try {
           const response = await fetch("/api/remaining", {
             method: "POST", headers: {"Content-Type":"application/json"},
             body: JSON.stringify({body:model.body, base, locks:fixed, seed:state.values}),
           });
+          if (response.status === 429 && state === remainingState) {
+            state.status = "busy";
+            remainingTimer = setTimeout(requestRemaining, retryDelay);
+            retryDelay = Math.min(8000, retryDelay * 2);
+            return;
+          }
           if (!response.ok) return;
           const result = await response.json();
           const v = result.values;
@@ -541,10 +590,11 @@
         } catch {
           // The verified browser bounds remain available offline.
         } finally {
-          state.pending=false;
+          if (state.status === "pending") state.status = "done";
           showRemaining(state);
         }
-      },250);
+      };
+      remainingTimer = setTimeout(requestRemaining, 250);
     }
     showRemaining(state);
   }
@@ -941,10 +991,12 @@
       });
     byId("badge-list").querySelector(".filter-empty").hidden = count !== 0;
   }
-  function renderDetail() {
+  function renderDetail(preserveInputs = false) {
     const expandBadges = byId("badge-details")?.open || false;
     const high = topAttribute(selected);
     report = values ? engine.inspect(scan, values) : null;
+    if (report) normalizeBreakers();
+    if (!preserveInputs || !report) draftInput = null;
     renderWeightPanel();
     const statusClass = report && report.type !== selected.id ? " changed" : "";
     const statusText = !report ? "待验证" : report.type === selected.id ? "类型成立" : "当前 T" + report.type;
@@ -990,10 +1042,18 @@
       refreshSolver();
       return;
     }
-    normalizeBreakers();
     const primaryAttr = engine.attrs[high].name;
     const origin = edited ? "自定义分配" : description(selected, mode, values);
-    byId("detail").innerHTML =
+    const detail = byId("detail");
+    // Keep native editing state (caret, uncommitted text and pointer capture) across a body rescan.
+    if (!preserveInputs || !byId("detail-overview")) {
+      detail.innerHTML =
+        '<div id="detail-overview"></div>' + budgetControls() + '<div id="badge-panel"></div>' +
+        '<div class="editor-head"><h3>' + icon("sliders") + '属性调整</h3><small>' +
+        engine.attrs.length + ' 项属性</small></div><p class="explainer" id="floor-caption"></p>' +
+        renderMatrix();
+    }
+    byId("detail-overview").innerHTML =
       head +
       '<div class="facts"><div class="fact"><span class="fact-label">估算总评</span><strong class="fact-value" id="ovr">' +
       formatOverall(report.ovr) +
@@ -1013,19 +1073,17 @@
       (notice ? "" : " hidden") +
       ">" +
       escape(notice) +
-      "</div>" +
-      budgetControls() +
-      '<div id="badge-panel"></div>' +
-      '<div class="editor-head"><h3>' +
-      icon("sliders") +
-      "属性调整</h3><small>" +
-      engine.attrs.length +
-      ' 项属性</small></div><p class="explainer" id="floor-caption">权重对应 T' +
-      selected.id +
-      "。维持下限按基础属性形成的 T" +
-      report.type +
-      " 逐项计算，其余属性固定。</p>" +
-      renderMatrix();
+      "</div>";
+    const budgetInput = byId("breaker-budget");
+    if (draftInput !== budgetInput && budgetInput.value !== String(budget)) budgetInput.value = budget;
+    detail.querySelectorAll(".base-row").forEach((row, i) => {
+      const weight = row.querySelector(".weight");
+      weight.textContent = selected.weights[i];
+      weight.classList.toggle("zero", !selected.weights[i]);
+      row.querySelector(".cap").textContent = scan.caps[i];
+    });
+    refreshFloors();
+    rowFeedback(null, "");
     syncRails();
     refreshAllocation();
     refreshBadges(expandBadges);
@@ -1090,14 +1148,15 @@
     if (value === Number(slider.getAttribute("aria-valuemax")) && value < 99) return boundaryHint(index, 1, vector);
     return "";
   }
-  function syncBaseControls(vector, active, ranges = engine.editRanges(scan, vector, locks)) {
+  function syncBaseControls(vector, active, newRanges) {
+    const ranges = newRanges ?? engine.editRanges(scan, vector, locks);
     byId("detail").querySelectorAll(".val-editor").forEach((editor, i) => {
       const value = vector[i];
       const slider = editor.querySelector("[data-slider]");
       const number = editor.querySelector("[data-number]");
       const percent = rating => (100 * (rating - Number(slider.min)) / (Number(slider.max) - Number(slider.min))) + "%";
-      // Hold the gesture's starting limits as linked values preview around it.
-      if (slider !== active && number !== active) {
+      // Hold the active control's starting limits until a new body supplies new ones.
+      if (newRanges || (slider !== active && number !== active)) {
         const [low, high] = ranges[i];
         number.min = low;
         number.max = high;
@@ -1110,7 +1169,7 @@
         slider.title = number.title = "可调范围 " + low + "–" + high;
       }
       if (slider.valueAsNumber !== value) slider.value = value;
-      if (number !== active) number.value = value;
+      if (number !== active && number.value !== String(value)) number.value = value;
       const low = Number(number.min), high = Number(number.max);
       slider.style.setProperty("--pct", percent(value));
       for (const button of editor.querySelectorAll("[data-base-step]")) {
@@ -1122,18 +1181,20 @@
   }
   function refreshAllocation() {
     const ranges = engine.editRanges(scan, values, locks);
-    syncBaseControls(values, null, ranges);
+    if (draftInput?.matches("[data-number], [data-slider]"))
+      previewEdit(draftInput, Number(draftInput.dataset.number ?? draftInput.dataset.slider), ranges);
+    else syncBaseControls(values, null, ranges);
     refreshRemaining(ranges);
   }
-  function previewEdit(input, index) {
+  function previewEdit(input, index, newRanges) {
     const wanted = input.valueAsNumber;
     if (!Number.isInteger(wanted) || wanted < 25) {
-      syncBaseControls(values, input);
+      syncBaseControls(values, input, newRanges);
       rowFeedback(index, "");
       return;
     }
     const plan = engine.planEdit(scan, values, index, wanted, locks);
-    syncBaseControls(plan.values, input);
+    syncBaseControls(plan.values, input, newRanges);
     const edge = wanted === plan.values[index] ? sliderEdgeHint(input, plan.values) : "";
     rowFeedback(index, [describeEdit(index, wanted, values, plan), edge].filter(Boolean).join(" "));
   }
@@ -1159,15 +1220,14 @@
     storeSelection();
     const previousType = report.type;
     report = next;
-    if (report.type !== previousType) renderWeightPanel();
+    if (report.type !== previousType || byId("rank-current").checked) renderWeightPanel();
     byId("points").textContent = report.points;
     refreshAllocation();
     byId("ovr").textContent = formatOverall(report.ovr);
     const status = byId("type-status");
     status.classList.toggle("changed", report.type !== selected.id);
     status.textContent = report.type === selected.id ? "类型成立" : "当前 T" + report.type;
-    byId("floor-caption").textContent =
-      "权重对应 T" + selected.id + "。维持下限按基础属性形成的 T" + report.type + " 逐项计算，其余属性固定。";
+    refreshFloors();
     if (edited) {
       byId("detail").querySelector(".template-note").textContent = "自定义分配";
       byId("detail")
@@ -1177,9 +1237,6 @@
     refreshSolver();
     syncRails();
     refreshBadges(byId("badge-details")?.open);
-    report.floors.forEach((floor, i) => {
-      byId("detail").querySelector('[data-floor="' + i + '"]').textContent = formatFloor(floor);
-    });
   }
   function autoAdjust() {
     const before = engine.inspect(scan, values);
@@ -1209,35 +1266,74 @@
     renderDetail();
     byId("detail").querySelector("[data-auto]")?.focus({ preventScroll: true });
   }
-  let scanTimer;
+  let scanTimer, activeScan, scanWorkerURL;
+  function stopScanWorker() {
+    activeScan?.worker.terminate();
+    activeScan = null;
+  }
+  function scanInWorker({data}) {
+    const engine = createBuildEngine(data.tables);
+    const model = engine.scan(data.body);
+    self.postMessage({model, potential:engine.bodyPotential(model)});
+  }
+  function startScan(body) {
+    try {
+      // A blob worker also runs when index.html is opened directly from disk.
+      if (!scanWorkerURL) {
+        const source = new Blob([createBuildEngine.toString(), "\nself.onmessage = ", scanInWorker.toString()], {type:"text/javascript"});
+        scanWorkerURL = URL.createObjectURL(source);
+      }
+      const worker = new Worker(scanWorkerURL);
+      activeScan = {worker, body};
+      worker.onmessage = ({data}) => {
+        if (worker !== activeScan?.worker) return;
+        stopScanWorker();
+        runScan(body, data);
+      };
+      worker.onerror = () => {
+        if (worker !== activeScan?.worker) return;
+        stopScanWorker();
+        runScan(body);
+      };
+      const {BuildData, BuildSeeds, CommonSixtySeeds, DefaultResults, BuildBadges, BuildTokenThresholds} = window;
+      worker.postMessage({body, tables:{BuildData, BuildSeeds, CommonSixtySeeds, DefaultResults, BuildBadges, BuildTokenThresholds}});
+    } catch {
+      stopScanWorker();
+      runScan(body);
+    }
+  }
   function queueScan(delay) {
     clearTimeout(scanTimer);
     const workspace = byId("workspace");
     if (!form.checkValidity()) {
+      stopScanWorker();
       const weight = byId("weight");
       setFormNote("体重需为 " + weight.min + "–" + weight.max + " lb 的整数");
       workspace.setAttribute("aria-busy", "false");
       return;
     }
     const submitted = currentBody();
-    if (scan && Object.keys(submitted).every(key => submitted[key] === scan.body[key])) {
+    const matches = body => body && Object.keys(submitted).every(key => submitted[key] === body[key]);
+    if (matches(activeScan?.body)) return;
+    stopScanWorker();
+    if (matches(scan?.body)) {
       setFormNote("");
       workspace.setAttribute("aria-busy", "false");
       return;
     }
     workspace.setAttribute("aria-busy", "true");
     setFormNote("更新中…");
-    scanTimer = setTimeout(() => runScan(submitted), delay);
+    scanTimer = setTimeout(() => startScan(submitted), delay);
   }
-  function runScan(submitted) {
+  function runScan(submitted, completed) {
     setFormNote("");
     try {
-      const results = engine.scan(submitted);
-      const previousType = scan?.body.position === submitted.position ? selected?.id : null;
+      const results = completed?.model ?? engine.scan(submitted);
+      const previousType = scan?.body.position === submitted.position ? editOwnerByCard.get(selected?.id) : null;
       scan = results;
       const uniqueTypes = results.types.filter(type => type.alias == null);
       loadWeightTypes(uniqueTypes);
-      renderPotential();
+      renderPotential(completed?.potential ?? engine.bodyPotential(scan));
       const seed =
         (results.isDefaultBody && results.types[6].min60 && results.types[6]) ||
         uniqueTypes.find((t) => validTemplate(t.min60)) ||
@@ -1245,21 +1341,23 @@
       scanOrder = seed ? [seed, ...uniqueTypes.filter((t) => t.id !== seed.id)] : [];
       let target = seed;
       if (previousType != null) {
+        for (const [card, owner] of editOwnerByCard) {
+          if ((results.types[owner].alias ?? owner) !== card) editOwnerByCard.delete(card);
+        }
         const id = results.types[previousType].alias ?? previousType;
         target = results.types[id];
-        if (id !== previousType) {
-          memory.set(id, memory.get(previousType));
-          memory.delete(previousType);
-        }
       } else {
         memory.clear();
+        editOwnerByCard.clear();
       }
       jobs.clear();
       const b = results.body;
       byId("body-summary").textContent =
         b.position + " · " + feet(b.height) + " / " + b.weight + " lb / " + feet(b.span);
-      if (target) selectType(target);
-      else {
+      byId("compact-body-summary").textContent = byId("body-summary").textContent;
+      if (target) {
+        selectType(target, previousType ?? target.id, previousType != null);
+      } else {
         byId("type-count").textContent = "0";
         byId("type-list").replaceChildren();
         byId("detail").innerHTML =
@@ -1313,6 +1411,13 @@
   const updateStickyOffset = () => {
     document.documentElement.style.setProperty("--body-panel-height", bodyPanel.offsetHeight + "px");
   };
+  function setBodyExpanded(expanded) {
+    form.hidden = !expanded;
+    byId("body-toggle").setAttribute("aria-expanded", String(expanded));
+    updateStickyOffset();
+  }
+  byId("body-toggle").addEventListener("click", () => setBodyExpanded(form.hidden));
+  document.querySelector('a[href="#scan-form"]').addEventListener("click", () => setBodyExpanded(true));
   updateStickyOffset();
   new ResizeObserver(updateStickyOffset).observe(bodyPanel);
   const tabs = byId("workspace-tabs");
@@ -1348,10 +1453,19 @@
   byId("type-list").addEventListener("click", (e) => {
     const item = e.target.closest("[data-type]");
     if (!item) return;
-    selectType(scan.types.find((t) => t.id === Number(item.dataset.type)));
-    byId("type-list")
-      .querySelector('[data-type="' + selected.id + '"]')
-      ?.focus({ preventScroll: true });
+    selectType(scan.types[Number(item.dataset.type)]);
+    byId("type-picker").open = false;
+    byId("type-picker").querySelector("summary").focus({preventScroll:true});
+  });
+  const typePicker = byId("type-picker");
+  document.addEventListener("click", e => {
+    if (typePicker.open && !typePicker.contains(e.target)) typePicker.open = false;
+  });
+  typePicker.addEventListener("keydown", e => {
+    if (e.key === "Escape" && typePicker.open) {
+      typePicker.open = false;
+      typePicker.querySelector("summary").focus({preventScroll:true});
+    }
   });
   byId("detail").addEventListener("click", (e) => {
     const item = e.target.closest("button");
@@ -1376,15 +1490,23 @@
   });
   byId("detail").addEventListener("input", (e) => {
     const input = e.target;
+    if (input.matches("[data-number], [data-slider], #breaker-budget")) draftInput = input;
     if (input.hasAttribute("data-slider") || input.hasAttribute("data-number"))
       previewEdit(input, Number(input.dataset.slider ?? input.dataset.number));
   });
   byId("detail").addEventListener("change", (e) => {
     const input = e.target;
-    if (input.id === "breaker-budget") setBudget(input);
     if (input.id === "badge-group" || input.id === "badge-filter") filterBadges();
-    if (input.hasAttribute("data-slider") || input.hasAttribute("data-number"))
-      applyEdit(Number(input.dataset.slider ?? input.dataset.number), input.valueAsNumber, input);
+    // Removing a focused control on a position change can dispatch a final change for the old build.
+    if (draftInput === input) commitDraft(input);
+  });
+  function commitDraft(input) {
+    draftInput = null;
+    if (input.id === "breaker-budget") setBudget(input);
+    else applyEdit(Number(input.dataset.slider ?? input.dataset.number), input.valueAsNumber, input);
+  }
+  byId("detail").addEventListener("focusout", (e) => {
+    if (draftInput === e.target) commitDraft(e.target);
   });
   function announceBoundary(index, message) {
     rowFeedback(index, message);
