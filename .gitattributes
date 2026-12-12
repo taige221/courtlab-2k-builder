@@ -1,0 +1,12 @@
+* text=auto
+*.js text eol=lf
+*.cjs text eol=lf
+*.py text eol=lf
+*.html text eol=lf
+*.css text eol=lf
+*.md text eol=lf
+*.jpg binary
+/data.js linguist-generated=true
+/seeds.js linguist-generated=true
+/badges-data.js linguist-generated=true
+/default-results.js linguist-generated=true

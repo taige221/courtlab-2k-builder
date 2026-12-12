@@ -1,0 +1,220 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <meta name="theme-color" content="#f7f7f4" />
+    <title>CourtLab 球员建模扫描仪</title>
+    <link rel="stylesheet" href="assets/studio.css?v=body-auto-1" />
+    <script defer src="data.js"></script>
+    <script defer src="seeds.js"></script>
+    <script defer src="default-results.js"></script>
+    <script defer src="badges-data.js?v=cap-editor-1"></script>
+    <script defer src="engine.js?v=body-auto-1"></script>
+    <script defer src="assets/studio.js?v=follow-selected-1"></script>
+  </head>
+  <body>
+    <svg class="sprite" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+      <defs>
+        <symbol id="ball" viewBox="0 0 24 24">
+          <circle cx="12" cy="12" r="9.5" />
+          <path d="M2.5 12h19M12 2.5v19M5 5.4c6.4 4.6 6.4 8.6 0 13.2m14-13.2c-6.4 4.6-6.4 8.6 0 13.2" />
+        </symbol>
+        <symbol id="scan" viewBox="0 0 24 24"><path d="M3 8V4h5m8 0h5v4M3 16v4h5m8 0h5v-4M2 12h20" /></symbol>
+        <symbol id="ruler" viewBox="0 0 24 24">
+          <path d="m3 15 12-12 6 6L9 21zM12 6l3 3m-6 0 2 2m-5 1 3 3" />
+        </symbol>
+        <symbol id="book" viewBox="0 0 24 24">
+          <path d="M3 4.5c3-.8 6-.5 9 1.5 3-2 6-2.3 9-1.5v14c-3-.8-6-.5-9 1.5-3-2-6-2.3-9-1.5zM12 6v14" />
+        </symbol>
+        <symbol id="chev" viewBox="0 0 24 24"><path d="m9 6 6 6-6 6" /></symbol>
+        <symbol id="down" viewBox="0 0 24 24"><path d="m7 10 5 5 5-5" /></symbol>
+        <symbol id="check" viewBox="0 0 24 24"><path d="m5 12 4 4L19 6" /></symbol>
+        <symbol id="target" viewBox="0 0 24 24">
+          <circle cx="12" cy="12" r="7.5" />
+          <circle cx="12" cy="12" r="3" />
+          <path d="M12 1v4m0 14v4M1 12h4m14 0h4" />
+        </symbol>
+        <symbol id="bolt" viewBox="0 0 24 24"><path d="m13.8 2-10 12h6.5l-1 8 10.9-13h-7.3z" /></symbol>
+        <symbol id="shield" viewBox="0 0 24 24">
+          <path d="M12 2 4 5v6c0 5 4 8.3 8 11 4-2.7 8-6 8-11V5zM8 12l3 3 5-6" />
+        </symbol>
+        <symbol id="court" viewBox="0 0 24 24">
+          <rect x="2" y="4" width="20" height="16" rx="1" />
+          <path d="M12 4v16m-10-6h3v-4H2m20 4h-3v-4h3" />
+          <circle cx="12" cy="12" r="2.5" />
+        </symbol>
+        <symbol id="nodes" viewBox="0 0 24 24">
+          <circle cx="5" cy="17" r="2.5" />
+          <circle cx="12" cy="6" r="2.5" />
+          <circle cx="20" cy="16" r="2.5" />
+          <path d="m6.5 15 4-7m3.5 0 4.5 6M8 17h9" />
+        </symbol>
+        <symbol id="layers" viewBox="0 0 24 24">
+          <path d="m12 3 9 5-9 5-9-5zm-9 10 9 5 9-5M3 17l9 5 9-5" />
+        </symbol>
+        <symbol id="sliders" viewBox="0 0 24 24">
+          <path d="M4 6h5m4 0h7M4 12h10m4 0h2M4 18h2m4 0h10M9 3v6m5 0v6m-8 0v6" />
+        </symbol>
+        <symbol id="reset" viewBox="0 0 24 24"><path d="M4 10a8 8 0 1 1 1 7M4 4v6h6" /></symbol>
+        <symbol id="close" viewBox="0 0 24 24"><path d="m6 6 12 12M18 6 6 18" /></symbol>
+        <symbol id="unlock" viewBox="0 0 24 24">
+          <rect x="4" y="10" width="16" height="11" rx="2" />
+          <path d="M8 10V7a4 4 0 0 1 7.5-2" />
+        </symbol>
+        <symbol id="lock" viewBox="0 0 24 24">
+          <rect x="4" y="10" width="16" height="11" rx="2" />
+          <path d="M8 10V7a4 4 0 0 1 8 0v3" />
+        </symbol>
+        <symbol id="info" viewBox="0 0 24 24">
+          <circle cx="12" cy="12" r="9" />
+          <path d="M12 11v6m0-11v2" />
+        </symbol>
+      </defs>
+    </svg>
+    <header class="mast">
+      <div class="shell mast-inner">
+        <a class="wordmark" href="#top" aria-label="CourtLab 首页"
+          ><span class="brand-icon"
+            ><svg><use href="#ball" /></svg></span
+          >Court<span>Lab</span></a
+        >
+        <div class="mast-tools">
+          <a class="navlink" href="#scan-form">建模扫描</a
+          ><button class="help" type="button" id="help-button" aria-haspopup="dialog">
+            <svg><use href="#book" /></svg>规则说明
+          </button>
+        </div>
+      </div>
+    </header>
+    <main class="shell" id="top">
+      <section class="hero" aria-labelledby="hero-title">
+        <div class="hero-art" aria-hidden="true"></div>
+        <div class="hero-copy">
+          <div class="eyebrow hero-eyebrow"><i></i>NBA 2K27 <em>/</em> BUILD SCANNER</div>
+          <h1 id="hero-title">球员建模扫描仪</h1>
+          <p>输入身体条件，探索可用类型、属性权重与加点边界。</p>
+        </div>
+      </section>
+      <section class="body-section panel" aria-labelledby="body-title">
+        <div class="section-head">
+          <h2 id="body-title">
+            <svg><use href="#ruler" /></svg>体型参数
+          </h2>
+          <p id="form-note" role="status" hidden></p>
+          <span class="unit-tag">身高与臂展 · 英尺 / 英寸</span>
+        </div>
+        <form id="scan-form">
+          <label class="field"
+            >球员位置<span class="control select"
+              ><select id="position" name="position"></select
+              ><svg><use href="#down" /></svg></span
+          ></label>
+          <label class="field"
+            ><span class="field-label">身高<small id="height-equiv"></small></span
+            ><span class="control select"
+              ><select id="height" name="height" required aria-label="身高（英尺和英寸）" aria-describedby="height-equiv"></select
+              ><svg><use href="#down" /></svg></span
+            ></label
+          >
+          <label class="field"
+            ><span class="field-label">体重<small id="weight-equiv"></small></span
+            ><span class="control"
+              ><input type="number" id="weight" name="weight" required step="1" /><span>lb</span></span
+            ></label
+          >
+          <label class="field"
+            ><span class="field-label">臂展<small id="span-equiv"></small></span
+            ><span class="control select"
+              ><select id="span" name="span" required aria-label="臂展（英尺和英寸）" aria-describedby="span-equiv"></select
+              ><svg><use href="#down" /></svg></span
+            ></label
+          >
+        </form>
+        <div class="workspace-tabs" id="workspace-tabs" role="tablist" aria-label="建模工作区" hidden>
+          <button id="tab-potential" type="button" role="tab" aria-selected="true" aria-controls="potential-view">属性徽章潜能</button>
+          <button id="tab-types" type="button" role="tab" aria-selected="false" aria-controls="types-view" tabindex="-1">类型列表</button>
+          <button id="tab-editor" type="button" role="tab" aria-selected="false" aria-controls="editor-view" tabindex="-1">属性调整</button>
+        </div>
+      </section>
+      <div id="workspace" hidden>
+        <div class="work-heading">
+          <div class="work-title">
+            <span class="accent-line"></span>
+            <h2 id="view-title">属性徽章潜能</h2>
+          </div>
+          <div id="body-summary"></div>
+        </div>
+        <section id="potential-view" role="tabpanel" aria-labelledby="tab-potential" tabindex="0"></section>
+        <section class="types-view" id="types-view" role="tabpanel" aria-labelledby="tab-types" tabindex="0" hidden>
+            <section class="panel type-panel" aria-label="类型列表">
+              <div class="type-heading">
+                <h3>类型列表</h3>
+                <span class="number-tag" id="type-count">0</span>
+              </div>
+              <div id="type-list" class="type-list" role="group" aria-label="选择建模类型"></div>
+            </section>
+            <details class="panel weight-panel" id="weight-panel" open>
+              <summary>
+                <h3>属性权重</h3>
+                <span id="weight-height"></span>
+                <svg aria-hidden="true"><use href="#down" /></svg>
+              </summary>
+              <div class="weight-content">
+                <label class="field" for="weight-type">查看类型的完整属性排名
+                  <span class="control select"><select id="weight-type"></select><svg aria-hidden="true"><use href="#down" /></svg></span>
+                </label>
+                <p class="weight-basis" id="weight-context" role="status" hidden></p>
+                <p class="weight-basis" id="weight-basis">以同身高 15 种类型的平均权重为零。绿色向右表示高于平均，橙色向左表示低于平均。</p>
+                <ol id="weight-ranking" aria-label="相对权重从高到低排名" aria-describedby="weight-basis"></ol>
+                <div class="weight-guide"><strong>维持类型与破帽</strong>
+                  <p>优先提高相对权重靠前的属性，通常更容易维持目标类型。优先提高靠后的属性，其他类型更容易反超。</p>
+                  <p>基础值相同时，该类型内原始权重越高，每段破帽通常加得越少。原始权重越低，通常加得越多。同一属性越接近体型上限，剩余破帽空间越小。</p>
+                </div>
+                <button class="weight-copy" type="button" id="copy-weight-matrix"><span id="weight-copy-label" role="status">复制完整权重矩阵</span></button>
+                <textarea id="weight-export" aria-label="完整权重矩阵，可手动复制" rows="6" readonly hidden></textarea>
+                <details class="weight-raw">
+                  <summary>原始权重与类型对比</summary>
+                  <div class="weight-raw-layout">
+                    <div class="weight-settings">
+                      <fieldset class="weight-sort">
+                        <legend class="sr-only">权重排序</legend>
+                        <label><input type="radio" name="weight-sort" value="desc" checked><span>从高到低</span></label>
+                        <label><input type="radio" name="weight-sort" value="asc"><span>从低到高</span></label>
+                        <label><input type="radio" name="weight-sort" value="original"><span>原始顺序</span></label>
+                      </fieldset>
+                      <label class="weight-compare"><input type="checkbox" id="weight-compare"><span id="weight-compare-label">与实际成型类型对比</span></label>
+                      <div class="weight-legend" aria-label="权重分级">
+                        <span class="weight-high">高 ≥7</span><span class="weight-mid">中 3–&lt;7</span><span class="weight-low">低 &lt;3</span>
+                      </div>
+                    </div>
+                    <table id="weight-table" aria-label="属性原始权重"></table>
+                  </div>
+                </details>
+              </div>
+            </details>
+        </section>
+        <section id="editor-view" role="tabpanel" aria-labelledby="tab-editor" tabindex="0" hidden>
+          <div class="panel detail" id="detail"></div>
+        </section>
+      </div>
+      <noscript><p>请启用 JavaScript 以扫描建模类型。</p></noscript>
+      <p id="load-error" hidden></p>
+    </main>
+    <footer>
+      <div class="shell foot-inner">
+        <b>CourtLab</b><span>球员建模实验室</span><button type="button" id="source-button">数据与规则</button>
+      </div>
+    </footer>
+    <dialog id="rules-dialog" aria-labelledby="dialog-title">
+      <div class="dialog-head">
+        <h2 id="dialog-title">数据与规则</h2>
+        <button class="icon-button" aria-label="关闭" id="close-dialog">
+          <svg><use href="#close" /></svg>
+        </button>
+      </div>
+      <div id="rules-content"></div>
+    </dialog>
+    <span id="live" class="sr-only" role="status" aria-live="polite"></span>
+  </body>
+</html>
