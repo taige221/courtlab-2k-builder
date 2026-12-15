@@ -5,13 +5,15 @@
     <meta name="viewport" content="width=device-width,initial-scale=1" />
     <meta name="theme-color" content="#f7f7f4" />
     <title>CourtLab 球员建模扫描仪</title>
-    <link rel="stylesheet" href="assets/studio.css?v=breaker-ranking-1" />
+    <link rel="stylesheet" href="assets/studio.css?v=attribute-grid-2" />
     <script defer src="data.js"></script>
     <script defer src="seeds.js"></script>
     <script defer src="default-results.js"></script>
     <script defer src="badges-data.js?v=cap-editor-1"></script>
     <script defer src="engine.js?v=breaker-ranking-1"></script>
-    <script defer src="assets/studio.js?v=breaker-ranking-1"></script>
+    <script defer src="assets/build-library.js?v=7"></script>
+    <script defer src="assets/share-card.js?v=2"></script>
+    <script defer src="assets/studio.js?v=attribute-grid-2"></script>
   </head>
   <body>
     <svg class="sprite" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
@@ -58,6 +60,18 @@
         </symbol>
         <symbol id="reset" viewBox="0 0 24 24"><path d="M4 10a8 8 0 1 1 1 7M4 4v6h6" /></symbol>
         <symbol id="close" viewBox="0 0 24 24"><path d="m6 6 12 12M18 6 6 18" /></symbol>
+        <symbol id="folder" viewBox="0 0 24 24">
+          <path d="M2 6a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2zM2 10h20" />
+        </symbol>
+        <symbol id="share" viewBox="0 0 24 24">
+          <path d="M12 15V3m-5 5 5-5 5 5M5 12H3v8a1 1 0 0 0 1 1h16a1 1 0 0 0 1-1v-8h-2" />
+        </symbol>
+        <symbol id="download" viewBox="0 0 24 24">
+          <path d="M12 3v12m-5-5 5 5 5-5M4 16v4h16v-4" />
+        </symbol>
+        <symbol id="copy" viewBox="0 0 24 24">
+          <rect x="8" y="8" width="12" height="13" rx="2"/><path d="M15 5H6a2 2 0 0 0-2 2v9"/>
+        </symbol>
         <symbol id="unlock" viewBox="0 0 24 24">
           <rect x="4" y="10" width="16" height="11" rx="2" />
           <path d="M8 10V7a4 4 0 0 1 7.5-2" />
@@ -104,6 +118,12 @@
           <p id="form-note" role="status" hidden></p>
           <span class="unit-tag">身高与臂展 · 英尺 / 英寸</span>
           <button type="button" id="body-toggle" aria-controls="scan-form" aria-expanded="true" hidden><span id="compact-body-summary"></span><span>体型设置 <svg aria-hidden="true"><use href="#down"/></svg></span></button>
+          <button type="button" class="utility" id="open-library" aria-label="建模存档" aria-haspopup="dialog" disabled>
+            <svg aria-hidden="true"><use href="#folder"/></svg><span>建模存档</span>
+          </button>
+          <button type="button" class="utility" id="open-share" aria-label="分享卡" aria-haspopup="dialog" disabled>
+            <svg aria-hidden="true"><use href="#share"/></svg><span>分享卡</span>
+          </button>
         </div>
         <form id="scan-form">
           <label class="field"
@@ -164,13 +184,22 @@
                     </div>
                   </details>
                   <fieldset class="weight-sort">
-                    <legend class="sr-only">破帽收益比较方式</legend>
+                    <legend class="sr-only">榜单内容</legend>
                     <label><input type="radio" name="breaker-ranking" value="weight" checked><span>同起点</span></label>
                     <label><input type="radio" name="breaker-ranking" value="current" id="rank-current"><span>当前分配</span></label>
+                    <label><input type="radio" name="breaker-ranking" value="types" id="rank-types"><span>类型排名</span></label>
                   </fieldset>
                 </div>
                 <p class="weight-basis" id="weight-context" role="status" hidden></p>
                 <p class="weight-basis" id="weight-basis"></p>
+                <div id="type-ranking-tools" hidden>
+                  <label>按 <select id="rank-attribute" aria-label="排名依据属性"></select> 原始权重</label>
+                  <select id="rank-weight-order" aria-label="类型权重排序">
+                    <option value="desc">从高到低</option>
+                    <option value="asc">从低到高</option>
+                    <option value="original">按类型编号</option>
+                  </select>
+                </div>
                 <ol id="weight-ranking" aria-label="类型权重与破帽收益排名" aria-describedby="weight-basis"></ol>
                 <details class="weight-raw">
                   <summary>类型对比与完整权重矩阵</summary>
@@ -210,6 +239,63 @@
         <b>CourtLab</b><span>球员建模实验室</span><button type="button" id="source-button">数据与规则</button>
       </div>
     </footer>
+    <dialog id="build-library" aria-labelledby="library-title">
+      <div class="dialog-head">
+        <h2 id="library-title">建模存档</h2>
+        <button type="button" class="icon-button" aria-label="关闭存档" id="close-library">
+          <svg aria-hidden="true"><use href="#close"/></svg>
+        </button>
+      </div>
+      <p id="library-loading" role="status" hidden>正在载入建模…</p>
+      <section aria-labelledby="preset-title">
+        <div class="preset-head">
+          <h3 id="preset-title">内置方案</h3>
+          <div class="modes" role="group" aria-label="方案分组">
+            <button type="button" data-preset-group="77" data-preset-pass="77" aria-pressed="true" aria-controls="preset-builds">传球 77</button>
+            <button type="button" data-preset-group="89" data-preset-pass="89" aria-pressed="false" aria-controls="preset-builds">传球 89</button>
+            <button type="button" data-preset-group="low" aria-pressed="false" aria-controls="preset-builds">低控球</button>
+            <button type="button" data-preset-group="ten" aria-pressed="false" aria-controls="preset-builds">10 枚内</button>
+          </div>
+        </div>
+        <p class="library-note" id="low-preset-note" hidden>传球 77 · 近投 90 · 三分 80 · 后板 99</p>
+        <p class="library-note" id="ten-preset-note" hidden>预算 10 枚 · 传球 77 · 三分不破帽 · 篮板版盖帽 90，其余 93</p>
+        <ul class="build-list" id="preset-builds"></ul>
+      </section>
+      <section aria-labelledby="saved-title">
+        <h3 id="saved-title">我的存档</h3>
+        <p class="library-note">仅保存在当前浏览器。载入会替换当前分配，请先保存需要保留的修改。</p>
+        <form id="save-build">
+          <input id="build-name" type="text" aria-label="存档名称" placeholder="输入存档名称" maxlength="64" autocomplete="off" required />
+          <button type="submit">保存当前</button>
+        </form>
+        <p id="library-status" role="status" aria-live="polite"></p>
+        <ul class="build-list" id="saved-builds"></ul>
+        <p class="library-note" id="library-empty">还没有本地存档。</p>
+      </section>
+      <template id="build-entry">
+        <li>
+          <button type="button" class="load-build">
+            <span><strong></strong><small></small></span>
+            <span class="load-action">载入<svg aria-hidden="true"><use href="#chev"/></svg></span>
+          </button>
+          <button type="button" class="delete-build">删除</button>
+        </li>
+      </template>
+    </dialog>
+    <dialog id="share-dialog" aria-labelledby="share-title">
+      <div class="dialog-head">
+        <h2 id="share-title">建模分享卡</h2>
+        <button type="button" class="icon-button" aria-label="关闭分享卡" id="close-share">
+          <svg aria-hidden="true"><use href="#close"/></svg>
+        </button>
+      </div>
+      <div class="share-scroll"><img id="share-preview" alt="当前建模分享卡" hidden /></div>
+      <p id="share-status" role="status" aria-live="polite"></p>
+      <div id="share-actions" hidden>
+        <button type="button" class="utility" id="copy-share"><svg aria-hidden="true"><use href="#copy"/></svg>复制图片</button>
+        <a class="utility" id="save-share" download><svg aria-hidden="true"><use href="#download"/></svg>保存图片</a>
+      </div>
+    </dialog>
     <dialog id="rules-dialog" aria-labelledby="dialog-title">
       <div class="dialog-head">
         <h2 id="dialog-title">数据与规则</h2>

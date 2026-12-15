@@ -29,7 +29,7 @@ executor = ThreadPoolExecutor(max_workers=2)
 remaining_slots = threading.BoundedSemaphore(2)
 static_files = {"/", "/index.html", "/engine.js", "/data.js", "/seeds.js", "/badges-data.js",
                 "/default-results.js", "/SOURCES.md", "/assets/basketball.jpg",
-                "/assets/studio.js", "/assets/studio.css"}
+                "/assets/studio.js", "/assets/studio.css", "/assets/build-library.js", "/assets/share-card.js"}
 
 
 def prune_superseded_jobs(now):

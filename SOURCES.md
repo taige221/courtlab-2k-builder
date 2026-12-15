@@ -53,6 +53,34 @@
 
 代币潜力取基础属性在公开身高表中的贡献，按终结、投射、组织、防守、篮板和身体六组合计。身高 6′10″ 至 7′4″ 的公开贡献表在全部属性评级下均为零，而用户提供的 6′10″ 中锋截图记录了 49 枚。因此这些身高的动态代币潜力标为「待核实」。这一数据缺口不影响破帽或徽章门槛计算。[代币贡献表](https://github.com/lightmatmul/nba2k27-builder-dataset/blob/18f692eaaa611e6daf9427a3d5a5f97ae0423bba/badges/token_contributions.json) · [基础属性与破帽的代币口径](https://www.lockercodes.io/nba-2k/myplayer-builder/help)
 
+## 投篮融合与绿窗（离线计算）
+
+在项目根目录运行以下命令。输出为 JSON，独立于建模页面。身高用英寸，`77` 对应 6′5″（约 196 cm）。默认三分 92，未填中投时只按三分筛选。两个投射属性任选其一达标即可，身高含下限、不含上限。
+
+```sh
+node scripts/jump_shots.cjs --height 77 --three 93
+node scripts/jump_shots.cjs --id lab-2k27-13
+node scripts/jump_shots.cjs --id lab-2k27-13 --blend 59 --speed 100
+node scripts/jump_shots.cjs --base "Ray Allen" --release1 Beluba --release2 "Brandon Ingram" --blend 74 --speed 75 --normal-ms 37
+node scripts/jump_shots.cjs --audit
+node scripts/verify_jump_shots.cjs
+```
+
+- **实测记录（measured）** 来自 [2K Jumpers 的 2K27 数据](https://2kjumpers.com/real_windows.json?v=d1a46d30)，共 29 条、24 个底座、5,183 次左底角空位接球三分。按底座、双出手、比例和速度匹配。出手互换时比例互补。按键时长均用 ms，测试建模和难度见 `test`。筛选只检查配方门槛，用户建模不会改变历史测试结果。两条记录的速度标签冲突，保留原始统计并将速度设为 null，不用于指定档位的预测。
+- **窗口口径** 为数据源公布的上下界之差。`observedLow/High` 是至少进绿一次的样本首尾时刻。WNBA 7 在 500 ms 有 1/15 进绿，来源将 505 ms 列为下限，两个口径相差 5 ms。`bands` 给出每点进绿率至少 80%、相邻间隔 5 ms 的最长连续区间，单点跨度为 0。峰值并列全部保留。样本率不代表真实必绿率，也不能代替摇杆节奏测试。
+- **参考宽度（estimate）** 采用 [Green Window Lab 的同底座假设](https://greenwindowlab.com/method)。固定速度，仅改变上肢和比例时假设基础宽度不变。按 [NBA2KLab 转述的速度影响](https://www.nba2klab.com/release-speed-test)，普通、较快、很快档（50、75、100）系数取 1、0.95、0.90。用基准宽度乘以目标系数再除以基准系数。将该比例套到实测窗口毫秒数是未经验证的近似。默认逐条保留同底座已知速度样本，结果间的差异不代表置信区间。也可以提供同底座普通档基准 `--normal-ms` 取代这些参照。示例中的 37 来自[纯雷·阿伦方案](https://greenwindowlab.com/goat-builds/ray-allen)的模型值，与 2K Jumpers 的采样窗口口径不同。
+- **缺少依据（unavailable）** 时不填毫秒数。慢速档（0、25）没有精确系数。自定义配方按英文全名匹配，`--blend` 是第一出手的整数百分比。没有匹配实测时不验证动作可选性、解锁门槛，不推算窗口起止、最佳松手点或进绿率。
+
+`--audit` 对比同底座、同已知速度的实测记录。`different` 只列双方均有记录且取值不同的条件，任一方缺失的条件列入 `unknown`。`noKnownDifferences` 统计没有已知差异的配对数，其中仍可能有未知条件。
+
+### 核验结果
+
+6′5″ 三分 92 和 93 均筛出 14 套，覆盖 11 个底座。其中 12 套速度明确，没有测试建模同时满足 6′5″ 和三分 92 或 93 的记录。安东尼底座、Kon Knueppel 60% 和 Beluba 40% 满速样本为 6′7″ 三分 92，205 投，窗口 550–610 ms，连续达到 80% 的采样区间为 575–585 ms。将第一出手改为 59% 后没有直接样本，只能分别参考同底座的 60 ms 和 50 ms。全库同底座、同已知速度的四对记录，宽度相差 0、0、5、10 ms。四对均存在测试条件差异，不能据此验证比例影响或估算误差。
+
+来源跨度不保证中间每一档都有进绿，也不保证已测到边界。例如 `pc-2k27-70` 的跨度为 505–565 ms，555 ms 处为 0/5。`lab-2k27-7`、`lab-2k27-8` 和 `lab-2k27-11` 首尾采样均有进绿，区间之外的表现未知。
+
+用 `python3 scripts/compile_jump_shots.py /path/to/real_windows.json` 从原始 JSON 重建 `assets/jump-data.js`。编译器固定校验 SHA-256，更新数据时需复核字段、速度档位和回归样本。
+
 ## 再生成与核验
 
 `python3 scripts/compile_data.py DATASET_DIR BUILD_LAB_DIR` 从上述两个固定版本生成 `data.js`。`python3 scripts/compile_badges.py DATASET_DIR` 生成徽章表。`python3 scripts/seed_templates.py` 生成连续优化起点。源数据和求解工具都不需要在浏览器端联网。运行 `node scripts/verify.cjs DATASET_DIR` 可检验参考身体的所有 256 组混合输入、75 组等评级输入、21 项上限、原例的 Type 与单项临界点，以及体型边界处理。

@@ -43,9 +43,16 @@
   const label = (type) => type.name || "类型 T" + type.id;
   const topAttribute = (type) => type.weights.indexOf(Math.max(...type.weights));
   const validTemplate = (vector) => Array.isArray(vector) && vector.length === engine.attrs.length;
-  function showTab(tab) {
+  let workspaceScrollY, workspaceAligned = false, draftVisible = false;
+  function alignWorkspace() {
+    byId("workspace").scrollIntoView({behavior:"instant",block:"start"});
+    workspaceScrollY = window.scrollY;
+    workspaceAligned = true;
+  }
+  function showTab(tab, scrollToWorkspace = false) {
     const pinned = bodyPanel.getBoundingClientRect().top <= 0;
-    const ranking = tab.id === "tab-types";
+    const editing = tab.id === "tab-editor";
+    const compact = tab.id === "tab-types" || editing;
     for (const button of byId("workspace-tabs").querySelectorAll('[role="tab"]')) {
       const active = button === tab;
       button.setAttribute("aria-selected", String(active));
@@ -53,11 +60,12 @@
       byId(button.getAttribute("aria-controls")).hidden = !active;
     }
     byId("view-title").textContent = tab.textContent;
-    bodyPanel.classList.toggle("ranking", ranking);
-    byId("body-toggle").hidden = !ranking;
-    setBodyExpanded(!ranking || !form.checkValidity());
+    bodyPanel.classList.toggle("ranking", compact);
+    bodyPanel.classList.toggle("editing", editing);
+    byId("body-toggle").hidden = !compact || (editing && wideEditor.matches);
+    setBodyExpanded(byId("body-toggle").hidden || !form.checkValidity());
     byId("type-picker").open = false;
-    if (pinned || ranking) byId("workspace").scrollIntoView({behavior:"instant",block:"start"});
+    if (pinned || compact || scrollToWorkspace) alignWorkspace();
   }
   function renderPotential({ceilings,badges,joint,jointReport,takeovers}) {
     const witnessOpen = byId("potential-view").querySelector(".joint-build")?.open;
@@ -101,6 +109,13 @@
         <div class="takeover-grid">${takeoverGroups}</div>
       </section>`;
   }
+  function showEditMessage(message) {
+    const box = byId("edit-message");
+    if (!box) return;
+    box.textContent = box.title = message;
+    box.hidden = !message;
+    box.scrollTop = 0;
+  }
   function rowFeedback(index, message) {
     const row = index == null ? null : byId("link-note-" + index);
     const previous = byId("detail").querySelector(".link-note:not([hidden])");
@@ -111,25 +126,23 @@
     if (row) {
       row.textContent = message;
       row.hidden = !message;
+      // Desktop reserves one line above the grid so a linked edit never displaces its controls.
+      if (wideEditor.matches) showEditMessage(message && !notice.startsWith(message) ? message : notice);
     }
   }
   function setNotice(message) {
     rowFeedback(null, "");
     notice = message;
     byId("live").textContent = message;
-    const box = byId("edit-message");
-    if (box) {
-      box.textContent = message;
-      box.hidden = !message;
-    }
+    showEditMessage(message);
   }
   function setFormNote(message) {
     byId("form-note").hidden = !message;
     byId("form-note").textContent = message;
   }
-  function updateLength(key, [low, high]) {
+  function updateLength(key, [low, high], requested) {
     const field = byId(key);
-    const previous = field.value ? Number(field.value) : engine.defaults[key];
+    const previous = requested ?? (field.value ? Number(field.value) : engine.defaults[key]);
     if (field.options[0]?.value !== String(low) || field.options[field.length - 1]?.value !== String(high)) {
       field.replaceChildren(...Array.from({ length: high - low + 1 }, (_, i) => new Option(feet(low + i), low + i)));
     }
@@ -139,11 +152,11 @@
     byId(key + "-equiv").textContent = (inches * 2.54).toFixed(1) + " cm";
     return inches;
   }
-  function updateFields(adjustWeight) {
+  function updateFields(adjustWeight, body) {
     const position = byId("position").value;
-    const height = updateLength("height", engine.ranges({ position }).height);
+    const height = updateLength("height", engine.ranges({ position }).height, body?.height);
     const ranges = engine.ranges({ position, height });
-    updateLength("span", ranges.span);
+    updateLength("span", ranges.span, body?.span);
     const weight = byId("weight");
     const [low, high] = ranges.weight;
     weight.min = low;
@@ -193,7 +206,8 @@
     ).length;
     byId("type-count").textContent = found + " / " + scanOrder.length;
     byId("type-count").title = "找到模板的类型 / 权重去重后的类型";
-    byId("type-list").innerHTML = scanOrder
+    const types = byId("rank-types").checked ? rankedTypes() : scanOrder;
+    byId("type-list").innerHTML = types
       .map((type) => {
         const text = typeHint(type);
         return (
@@ -235,11 +249,53 @@
     const maximum = Math.max(...weights);
     return weights.map(weight => engine.breakerGain(weight, maximum, 25, 99));
   }
+  function weightOrder(weights, order) {
+    const indices = weights.map((_, i) => i);
+    if (order === "original") return indices;
+    const direction = order === "asc" ? 1 : -1;
+    return indices.sort((a,b) => direction * (weights[a] - weights[b]) || a - b);
+  }
+  function weightTier(weight) {
+    return weight >= 7 ? "weight-high" : weight >= 3 ? "weight-mid" : "weight-low";
+  }
+  function weightBar(weight, maximum) {
+    const percent = maximum ? 100 * weight / maximum : 0;
+    return `<i class="weight-track" aria-hidden="true"><i style="width:${percent}%"></i></i>`;
+  }
+  function rankedTypes() {
+    const attribute = Number(byId("rank-attribute").value);
+    const weights = scan.types.map(type => type.weights[attribute]);
+    return weightOrder(weights, byId("rank-weight-order").value)
+      .map(index => scan.types[index])
+      .filter(type => type.alias == null);
+  }
+  function renderTypeRanking() {
+    const attribute = Number(byId("rank-attribute").value);
+    const types = rankedTypes();
+    const maximum = Math.max(...types.map(type => type.weights[attribute]));
+    byId("weight-basis").textContent = engine.attrs[attribute].name + "原始权重 · " + types.length + " 种类型";
+    byId("weight-ranking").innerHTML = types.map(type => {
+      const weight = type.weights[attribute];
+      return `<li class="type-rank">
+        <button type="button" class="ranked-type ${weightTier(weight)}" data-ranked-type="${type.id}" aria-pressed="${type.id === selected.id}">
+          <b>T${type.id}</b>
+          <span class="rank-type-name">${escape(type.name)}</span>
+          <strong class="rank-weight">${weight.toFixed(2)}</strong>
+          ${weightBar(weight, maximum)}
+        </button>
+      </li>`;
+    }).join("");
+  }
   function renderWeightRanking(viewed) {
     const current = byId("rank-current");
     current.disabled = viewed.id !== report?.type;
     if (current.disabled && current.checked)
       byId("weight-panel").querySelector('[name="breaker-ranking"][value="weight"]').checked = true;
+
+    const byType = byId("rank-types").checked;
+    byId("type-ranking-tools").hidden = !byType;
+    byId("weight-basis").hidden = byType;
+    if (byType) return renderTypeRanking();
 
     let basis, gains;
     if (current.checked) {
@@ -312,18 +368,11 @@
     byId("weight-compare-label").textContent = actual ? "与实际成型 T" + actual.id + " 对比" : "当前尚无成型分配";
 
     const order = byId("weight-panel").querySelector('input[name="weight-sort"]:checked').value;
-    const indices = engine.attrs.map((_,i) => i);
-    if (order !== "original") {
-      const direction = order === "asc" ? 1 : -1;
-      indices.sort((a,b) => direction * (viewed.weights[a] - viewed.weights[b]) || a - b);
-    }
+    const indices = weightOrder(viewed.weights, order);
     const columns = compare.checked ? [viewed, actual] : [viewed];
     // A common scale keeps bar lengths comparable across types at this height.
     const max = Math.max(1, ...scan.types.map(type => Math.max(...type.weights)));
-    const cell = weight => {
-      const tier = weight >= 7 ? "high" : weight >= 3 ? "mid" : "low";
-      return `<td class="weight-${tier}"><span>${weight.toFixed(2)}</span><i class="weight-track" aria-hidden="true"><i style="width:${100 * weight / max}%"></i></i></td>`;
-    };
+    const cell = weight => `<td class="${weightTier(weight)}"><span>${weight.toFixed(2)}</span>${weightBar(weight, max)}</td>`;
     const rows = indices.map(i => `<tr><th scope="row">${escape(engine.attrs[i].name)}</th>${columns.map(t => cell(t.weights[i])).join("")}</tr>`);
     const headers = columns.map(t => `<th scope="col">T${t.id}</th>`).join("");
     const totals = columns.map(t => `<td>${t.weights.reduce((sum,w) => sum + w, 0).toFixed(2)}</td>`).join("");
@@ -341,7 +390,6 @@
       budget = saved.budget;
       if (saved.body !== scan.body) {
         const messages = [];
-        if (originalId !== type.id) messages.push("当前身高下 T" + originalId + " 与 T" + type.id + " 同权重，继续编辑 T" + originalId + " 的分配。");
         if (saved.values) {
           values = engine.fitToBody(scan, saved.values, locks);
           edited = saved.edited || !sameValues(values, type[mode]);
@@ -378,17 +426,18 @@
     )
       solve();
   }
-  function storeSelection() {
-    memory.set(editOwnerByCard.get(selected.id), {
-      body: scan.body,
+  function allocation() {
+    return {
       values: values?.slice(),
       mode,
       edited,
-      notice,
       budget,
       locks: locks.slice(),
       steps: steps.slice(),
-    });
+    };
+  }
+  function storeSelection() {
+    memory.set(editOwnerByCard.get(selected.id), {body: scan.body, notice, ...allocation()});
   }
   const attrGroups = () => [...new Set(engine.attrs.map((a) => a.group))];
   function budgetControls() {
@@ -398,7 +447,7 @@
       '破帽</h3><button class="utility" type="button" data-clear-breakers>清空破帽</button></div>' +
       '<div class="budget-values"><label for="breaker-budget">本类型预算 <input id="breaker-budget" type="number" min="0" step="1"></label>' +
       '<span>已用 <b id="breaker-used"></b></span><span>剩余 <b id="breaker-left"></b></span></div>' +
-      "<p>点击阶梯连续分配，点击已选阶梯可从该段撤回。基础锁固定手动、联动与自动加点，破帽可单独调整。</p></section>"
+      "</section>"
     );
   }
   function normalizeBreakers() {
@@ -424,6 +473,12 @@
       result.innerHTML = "<span>" + row.base + "</span> → <b>" + row.final + "</b>";
       result.setAttribute("aria-label", "基础 " + row.base + "，破帽后 " + row.final);
       result.classList.toggle("boosted", row.applied > 0);
+      const overview = byId("overview-" + i);
+      overview.querySelector("b").textContent = row.final;
+      overview.querySelector("small").textContent = "/" + scan.caps[i];
+      overview.classList.toggle("boosted", row.applied > 0);
+      overview.style.setProperty("--fill", 100 * (row.final - 25) / 74 + "%");
+      overview.setAttribute("aria-label", `调整${name}，破帽后 ${row.final}，体型上限 ${scan.caps[i]}`);
       byId("detail").querySelector('[data-max="' + i + '"]').textContent = "最高 " + row.max;
       byId("detail")
         .querySelectorAll('[data-attr="' + i + '"]')
@@ -488,10 +543,33 @@
     setNotice("当前类型的破帽预算已更新。");
     storeSelection();
   }
-  function renderMatrix() {
+  function groupLabel(group, index) {
     const colors = ["#de7335", "#638866", "#7489ad", "#a77995", "#8f825d", "#8b77a4"];
+    return `<span class="group-label"><i style="--group-color:${colors[index]}"></i>${escape(group)}</span>`;
+  }
+  function renderOverview(reason) {
+    const title = reason
+      ? `<p class="empty-state">${escape(reason)}<span>类型权重 / 体型上限</span></p>`
+      : '<p>点选属性进行调整<span>破帽后 / 体型上限</span></p>';
+    const groups = attrGroups().map((group, g) => {
+      const label = groupLabel(group, g);
+      const rows = engine.attrs.map((attr, i) => {
+        if (attr.group !== group) return "";
+        const name = escape(attr.name);
+        if (reason)
+          return `<tr class="attr-row" data-readonly="${i}"><th scope="row">${name}</th><td class="weight">${selected.weights[i]}</td><td>${scan.caps[i]}</td></tr>`;
+        return `<button type="button" data-jump="${i}" id="overview-${i}"><span>${name}</span><b></b><small></small></button>`;
+      }).join("");
+      return reason
+        ? `<table><thead><tr><th scope="col">${label}</th><th scope="col">权重</th><th scope="col">上限</th></tr></thead><tbody>${rows}</tbody></table>`
+        : `<section><h4>${label}</h4>${rows}</section>`;
+    });
+    return `<div class="attribute-overview${reason ? " readonly" : ""}">${title}<div class="overview-groups grouped-grid">${groups.join("")}</div></div>`;
+  }
+  function renderMatrix() {
     const groups = attrGroups()
       .map((group, g) => {
+        const label = groupLabel(group, g);
         const rows = engine.attrs
           .map((attr, i) => {
             if (attr.group !== group) return "";
@@ -520,17 +598,18 @@
           </div><p class="link-note" id="link-note-${i}" hidden></p></td></tr>`;
           })
           .join("");
-        return `<tbody><tr class="group-row"><th colspan="5" scope="rowgroup"><span class="group-label"><i style="--group-color:${
-          colors[g % colors.length]
-        }"></i>${escape(
-          group
-        )}</span></th></tr><tr class="group-medals-row"><td colspan="5"><div class="group-medals" data-ledger-group="${escape(
+        return `<tbody><tr class="group-row"><th colspan="5" scope="rowgroup">
+          <div class="group-title">${label}<button class="medal-toggle" type="button" aria-label="${escape(group)}达标徽章" aria-expanded="false" aria-controls="medals-${g}">徽章 <b></b>${icon("down")}</button></div>
+          <span aria-hidden="true">权重</span><span aria-hidden="true">基础分配</span><span aria-hidden="true" title="维持下限">下限</span><span aria-hidden="true" title="体型上限">上限</span>
+        </th></tr><tr class="group-medals-row" id="medals-${g}" hidden><td colspan="5"><div class="group-medals" data-ledger-group="${escape(
           group
         )}" aria-label="${escape(group)}达标徽章"></div></td></tr>${rows}</tbody>`;
       })
       .join("");
     return (
-      '<table class="matrix breaker-matrix"><thead><tr><th scope="col">属性</th><th scope="col"><span>类型</span><span>权重</span></th><th scope="col"><span>基础</span><span>分配</span></th><th scope="col"><span>维持</span><span>下限</span></th><th scope="col"><span>体型</span><span>上限</span></th></tr></thead>' +
+      renderOverview() +
+      '<table class="matrix breaker-matrix grouped-grid"><thead><tr><th scope="col"><span class="sr-only">属性</span><button class="back-overview utility" type="button">' +
+      icon("down") + '返回总览</button></th><th scope="col"><span>类型</span><span>权重</span></th><th scope="col"><span>基础</span><span>分配</span></th><th scope="col"><span>维持</span><span>下限</span></th><th scope="col"><span>体型</span><span>上限</span></th></tr></thead>' +
       groups +
       "</table>"
     );
@@ -598,10 +677,11 @@
     }
     showRemaining(state);
   }
-  function formatOverall(score) {
-    const display = score.toFixed(2);
-    // Keep a 60.499... estimate inside the same displayed tier as its unrounded value.
-    return Math.round(Number(display)) === Math.round(score) ? display : String(score);
+  function refreshOverall() {
+    const output = byId("ovr"), score = report.ovr;
+    // Keep 60.499… in the 60 tier even when rounding to two decimals.
+    output.textContent = Math.min(score, Math.round(score) + 0.49).toFixed(2);
+    output.title = String(score);
   }
   function modeControls(hasValues) {
     const modes = templateModes
@@ -686,13 +766,13 @@
         : "") +
       (load ? '<button class="utility" type="button" data-load-result>载入精算模板</button>' : "");
   }
+  function validRatings(model, vector) {
+    return validTemplate(vector) && engine.attrs.every((_, i) =>
+      Number.isInteger(vector[i]) && vector[i] >= 25 && vector[i] <= model.caps[i] &&
+      vector.every((r, j) => vector[i] - r <= model.dist[i][j]));
+  }
   function validateSolution(model, type, key, vector) {
-    if (
-      !validTemplate(vector) ||
-      !vector.every((v, i) => Number.isInteger(v) && v >= 25 && v <= model.caps[i])
-    )
-      return false;
-    if (!vector.every((v, i) => vector.every((r, j) => v - r <= model.dist[i][j]))) return false;
+    if (!validRatings(model, vector)) return false;
     const score = engine.score(model, vector);
     if (score.type !== type.id || score.ovr > 99 + 1e-8) return false;
     if (key === "min60") return score.ovr >= 60 && score.ovr < 60.5;
@@ -811,6 +891,7 @@
       .querySelectorAll("[data-ledger-group]")
       .forEach((strip) => {
         const members = available.filter((b) => b.group === strip.dataset.ledgerGroup);
+        strip.closest("tbody").querySelector(".medal-toggle b").textContent = members.length;
         strip.innerHTML = members.length
           ? '<span class="strip-label">达标徽章</span>' +
             members
@@ -1000,12 +1081,14 @@
     renderWeightPanel();
     const statusClass = report && report.type !== selected.id ? " changed" : "";
     const statusText = !report ? "待验证" : report.type === selected.id ? "类型成立" : "当前 T" + report.type;
+    const owner = editOwnerByCard.get(selected.id);
+    const ownerHint = owner === selected.id ? "" : `<small id="edit-owner">同权重 · 继续编辑 T${owner}</small>`;
     const head =
       '<div class="detail-head"><div class="identity"><div class="type-monogram">T' +
       selected.id +
       '</div><div><div class="detail-kicker">BUILD PROFILE</div><h2>' +
       escape(label(selected)) +
-      '</h2></div></div><span id="type-status" class="tiny-status' +
+      '</h2>' + ownerHint + '</div></div><span id="type-status" class="tiny-status' +
       statusClass +
       '">' +
       statusText +
@@ -1019,26 +1102,9 @@
           : selected.certified?.[mode]
           ? "已证实此区间无合法分配"
           : "此区间暂未找到合法模板";
-      const weights = engine.attrs
-        .map(
-          (attr, i) =>
-            '<tr class="attr-row"><th>' +
-            escape(attr.name) +
-            "</th><td>" +
-            escape(selected.weights[i]) +
-            "</td><td>" +
-            scan.caps[i] +
-            "</td></tr>"
-        )
-        .join("");
       byId("detail").innerHTML =
-        head +
-        (selected.alias == null ? modeControls(false) + '<div id="solver-panel"></div>' : "") +
-        '<div class="empty-state"><h3>' +
-        reason +
-        '</h3><p>可以查看此类型的权重与体型上限。</p></div><table class="matrix"><thead><tr><th>属性</th><th><span>类型</span><span>权重</span></th><th><span>体型</span><span>上限</span></th></tr></thead><tbody>' +
-        weights +
-        "</tbody></table>";
+        '<div class="editor-profile">' + head + '</div>' + renderOverview(reason) +
+        (selected.alias == null ? modeControls(false) + '<div id="solver-panel"></div>' : "");
       refreshSolver();
       return;
     }
@@ -1049,31 +1115,27 @@
     if (!preserveInputs || !byId("detail-overview")) {
       detail.innerHTML =
         '<div id="detail-overview"></div>' + budgetControls() + '<div id="badge-panel"></div>' +
-        '<div class="editor-head"><h3>' + icon("sliders") + '属性调整</h3><small>' +
-        engine.attrs.length + ' 项属性</small></div><p class="explainer" id="floor-caption"></p>' +
-        renderMatrix();
+        renderMatrix() + '<p class="explainer" id="floor-caption"></p>' +
+        '<p class="explainer">点击阶梯连续分配，点击已选阶梯可从该段撤回。基础锁固定手动、联动与自动加点，破帽可单独调整。</p>';
     }
     byId("detail-overview").innerHTML =
-      head +
-      '<div class="facts"><div class="fact"><span class="fact-label">估算总评</span><strong class="fact-value" id="ovr">' +
-      formatOverall(report.ovr) +
-      '</strong></div><div class="fact"><span class="fact-label">已用属性点</span><strong class="fact-value" id="points">' +
+      '<div class="editor-profile">' + head +
+      '<div class="facts"><div class="fact"><span class="fact-label">估算总评</span><strong class="fact-value" id="ovr"></strong></div>' +
+      '<div class="fact"><span class="fact-label">已用属性点</span><strong class="fact-value" id="points">' +
       report.points +
       '</strong></div><div class="fact"><span class="fact-label">剩余可加属性点</span><strong class="fact-value" id="remaining-points"></strong><small id="remaining-detail"></small></div><div class="fact"><span class="fact-label">最高权重属性</span><strong class="fact-value attribute">' +
       escape(primaryAttr) +
       "<small>×" +
       escape(selected.weights[high]) +
-      "</small></strong></div></div>" +
+      "</small></strong></div></div></div>" +
       '<p class="points-note">剩余点数按只加基础属性、维持锁定且总评不超过 99 计算。类型可随加点变化。</p>' +
       modeControls(true) +
       '<p class="template-note">' +
       escape(origin) +
       '</p><div id="solver-panel"></div>' +
-      '<div class="status-message" id="edit-message"' +
-      (notice ? "" : " hidden") +
-      ">" +
-      escape(notice) +
-      "</div>";
+      '<div class="status-message" id="edit-message" tabindex="0"></div>';
+    refreshOverall();
+    showEditMessage(notice);
     const budgetInput = byId("breaker-budget");
     if (draftInput !== budgetInput && budgetInput.value !== String(budget)) budgetInput.value = budget;
     detail.querySelectorAll(".base-row").forEach((row, i) => {
@@ -1148,16 +1210,18 @@
     if (value === Number(slider.getAttribute("aria-valuemax")) && value < 99) return boundaryHint(index, 1, vector);
     return "";
   }
-  function syncBaseControls(vector, active, newRanges) {
-    const ranges = newRanges ?? engine.editRanges(scan, vector, locks);
+  function syncBaseControls(vector, active, baseRanges) {
+    // Linked controls follow the draft. The active control keeps its starting
+    // bounds, refreshed from the committed allocation when the body changes.
+    const ranges = vector === values && baseRanges ? baseRanges : engine.editRanges(scan, vector, locks);
     byId("detail").querySelectorAll(".val-editor").forEach((editor, i) => {
       const value = vector[i];
       const slider = editor.querySelector("[data-slider]");
       const number = editor.querySelector("[data-number]");
       const percent = rating => (100 * (rating - Number(slider.min)) / (Number(slider.max) - Number(slider.min))) + "%";
-      // Hold the active control's starting limits until a new body supplies new ones.
-      if (newRanges || (slider !== active && number !== active)) {
-        const [low, high] = ranges[i];
+      const editing = slider === active || number === active;
+      if (baseRanges || !editing) {
+        const [low, high] = editing ? baseRanges[i] : ranges[i];
         number.min = low;
         number.max = high;
         slider.setAttribute("aria-valuemin", low);
@@ -1223,7 +1287,7 @@
     if (report.type !== previousType || byId("rank-current").checked) renderWeightPanel();
     byId("points").textContent = report.points;
     refreshAllocation();
-    byId("ovr").textContent = formatOverall(report.ovr);
+    refreshOverall();
     const status = byId("type-status");
     status.classList.toggle("changed", report.type !== selected.id);
     status.textContent = report.type === selected.id ? "类型成立" : "当前 T" + report.type;
@@ -1266,43 +1330,55 @@
     renderDetail();
     byId("detail").querySelector("[data-auto]")?.focus({ preventScroll: true });
   }
-  let scanTimer, activeScan, scanWorkerURL;
+  let scanTimer, activeScan, activeRestore, scanWorkerURL;
   function stopScanWorker() {
-    activeScan?.worker.terminate();
+    activeScan?.cancel();
     activeScan = null;
+  }
+  function stopRestore() {
+    activeRestore?.cancel();
+    activeRestore = null;
   }
   function scanInWorker({data}) {
     const engine = createBuildEngine(data.tables);
     const model = engine.scan(data.body);
     self.postMessage({model, potential:engine.bodyPotential(model)});
   }
-  function startScan(body) {
-    try {
-      // A blob worker also runs when index.html is opened directly from disk.
-      if (!scanWorkerURL) {
-        const source = new Blob([createBuildEngine.toString(), "\nself.onmessage = ", scanInWorker.toString()], {type:"text/javascript"});
-        scanWorkerURL = URL.createObjectURL(source);
+  function scanTask(body) {
+    let worker, cancel;
+    const result = new Promise(resolve => {
+      // A cancelled request must never run the main-thread fallback.
+      cancel = () => resolve(null);
+      try {
+        // A blob worker also runs when index.html is opened directly from disk.
+        if (!scanWorkerURL) {
+          const source = new Blob([createBuildEngine.toString(), "\nself.onmessage = ", scanInWorker.toString()], {type:"text/javascript"});
+          scanWorkerURL = URL.createObjectURL(source);
+        }
+        worker = new Worker(scanWorkerURL);
+        worker.onmessage = ({data}) => resolve(data);
+        worker.onerror = event => {
+          event.preventDefault();
+          resolve({});
+        };
+        const {BuildData, BuildSeeds, CommonSixtySeeds, DefaultResults, BuildBadges, BuildTokenThresholds} = window;
+        worker.postMessage({body, tables:{BuildData, BuildSeeds, CommonSixtySeeds, DefaultResults, BuildBadges, BuildTokenThresholds}});
+      } catch {
+        resolve({});
       }
-      const worker = new Worker(scanWorkerURL);
-      activeScan = {worker, body};
-      worker.onmessage = ({data}) => {
-        if (worker !== activeScan?.worker) return;
-        stopScanWorker();
-        runScan(body, data);
-      };
-      worker.onerror = () => {
-        if (worker !== activeScan?.worker) return;
-        stopScanWorker();
-        runScan(body);
-      };
-      const {BuildData, BuildSeeds, CommonSixtySeeds, DefaultResults, BuildBadges, BuildTokenThresholds} = window;
-      worker.postMessage({body, tables:{BuildData, BuildSeeds, CommonSixtySeeds, DefaultResults, BuildBadges, BuildTokenThresholds}});
-    } catch {
-      stopScanWorker();
-      runScan(body);
-    }
+    });
+    return {body, cancel, result: result.finally(() => worker?.terminate())};
+  }
+  async function startScan(body) {
+    const task = scanTask(body);
+    activeScan = task;
+    const data = await task.result;
+    if (task !== activeScan) return;
+    activeScan = null;
+    runScan(body, data);
   }
   function queueScan(delay) {
+    stopRestore();
     clearTimeout(scanTimer);
     const workspace = byId("workspace");
     if (!form.checkValidity()) {
@@ -1325,11 +1401,71 @@
     setFormNote("更新中…");
     scanTimer = setTimeout(() => startScan(submitted), delay);
   }
-  function runScan(submitted, completed) {
+  function capture() {
+    if (!values || !form.checkValidity() || byId("workspace").getAttribute("aria-busy") === "true") return null;
+    const fields = currentBody();
+    if (Object.keys(fields).some(key => fields[key] !== scan.body[key])) return null;
+    if (draftInput) commitDraft(draftInput);
+    return {body: fields, owner: editOwnerByCard.get(selected.id), ...allocation()};
+  }
+  async function restore(snapshot, signal) {
+    stopRestore();
+    if (!snapshot?.body || signal?.aborted) return false;
+    const {position, height, weight, span} = snapshot.body;
+    const body = {position, height, weight, span};
+    const {owner, mode, edited, values, locks, steps, budget} = snapshot;
+    if (
+      typeof position !== "string" || !Object.hasOwn(positions, position) ||
+      !Number.isInteger(owner) || !exactModes.includes(mode) || typeof edited !== "boolean" ||
+      !validTemplate(locks) || !engine.attrs.every((_, i) => typeof locks[i] === "boolean") ||
+      !validTemplate(steps) || !validTemplate(values) || !Number.isSafeInteger(budget) || budget < 0 ||
+      ![height, weight, span].every(Number.isInteger)
+    ) return false;
+    // Keep the current build and its pending scan until the whole save is verified.
+    const task = scanTask(body);
+    activeRestore = task;
+    signal?.addEventListener("abort", task.cancel, {once:true});
+    try {
+      const data = await task.result;
+      if (task !== activeRestore || !data || signal?.aborted) return false;
+      if (!data.model) {
+        try {
+          data.model = engine.scan(body);
+          data.potential = engine.bodyPotential(data.model);
+        } catch {
+          return false;
+        }
+      }
+      const {model} = data;
+      if (!model.types[owner] || !validRatings(model, values) || engine.score(model, values).ovr > 99 + 1e-10)
+        return false;
+      const applied = engine.breakers(model, values, steps);
+      if (!sameValues(applied.counts, steps) || applied.used > budget) return false;
+      clearTimeout(scanTimer);
+      stopScanWorker();
+      draftInput = null;
+      byId("position").value = position;
+      byId("weight").value = weight;
+      updateFields(false, body);
+      byId("weight-type").value = "";
+      if (!runScan(body, data, snapshot)) return false;
+      showTab(byId("tab-editor"), true);
+      return true;
+    } finally {
+      signal?.removeEventListener("abort", task.cancel);
+      if (activeRestore === task) {
+        activeRestore = null;
+        // A failed initial deep link has no previous build to fall back to.
+        if (!scan && !byId("workspace").hasAttribute("aria-busy")) queueScan(0);
+      }
+    }
+  }
+  function runScan(submitted, completed, snapshot) {
     setFormNote("");
     try {
       const results = completed?.model ?? engine.scan(submitted);
-      const previousType = scan?.body.position === submitted.position ? editOwnerByCard.get(selected?.id) : null;
+      const samePosition = scan?.body.position === submitted.position;
+      const owner = snapshot?.owner ?? (samePosition ? editOwnerByCard.get(selected?.id) : null);
       scan = results;
       const uniqueTypes = results.types.filter(type => type.alias == null);
       loadWeightTypes(uniqueTypes);
@@ -1339,24 +1475,23 @@
         uniqueTypes.find((t) => validTemplate(t.min60)) ||
         uniqueTypes[0];
       scanOrder = seed ? [seed, ...uniqueTypes.filter((t) => t.id !== seed.id)] : [];
-      let target = seed;
-      if (previousType != null) {
+      if (samePosition) {
         for (const [card, owner] of editOwnerByCard) {
           if ((results.types[owner].alias ?? owner) !== card) editOwnerByCard.delete(card);
         }
-        const id = results.types[previousType].alias ?? previousType;
-        target = results.types[id];
       } else {
         memory.clear();
         editOwnerByCard.clear();
       }
+      if (snapshot) memory.set(owner, {...snapshot, body: results.body, notice: ""});
+      const target = owner == null ? seed : results.types[results.types[owner].alias ?? owner];
       jobs.clear();
       const b = results.body;
       byId("body-summary").textContent =
         b.position + " · " + feet(b.height) + " / " + b.weight + " lb / " + feet(b.span);
       byId("compact-body-summary").textContent = byId("body-summary").textContent;
       if (target) {
-        selectType(target, previousType ?? target.id, previousType != null);
+        selectType(target, owner ?? target.id, owner != null && !snapshot);
       } else {
         byId("type-count").textContent = "0";
         byId("type-list").replaceChildren();
@@ -1366,9 +1501,11 @@
       byId("live").textContent = "完成扫描，共显示 " + uniqueTypes.length + " 种不同权重的类型。";
       byId("workspace").hidden = false;
       byId("workspace-tabs").hidden = false;
+      return true;
     } catch (err) {
       setFormNote("更新失败，请检查体型参数。");
       console.error("Build scan failed", err);
+      return false;
     } finally {
       byId("workspace").setAttribute("aria-busy", "false");
     }
@@ -1408,6 +1545,33 @@
   updateFields(true);
   const form = byId("scan-form");
   const bodyPanel = form.closest(".body-section");
+  const wideEditor = matchMedia("(min-width: 1120px) and (min-height: 600px)");
+  function controlVisible(input) {
+    const box = input.getBoundingClientRect();
+    const header = input.closest("table")?.tHead;
+    const top = Math.max(bodyPanel.getBoundingClientRect().bottom, header?.getBoundingClientRect().bottom ?? 0);
+    return box.top >= top && box.bottom <= window.innerHeight;
+  }
+  // WebKit can clamp scrollY before resize when rotating a short read-only
+  // page. Remember whether the user was at the overview or editing a visible row.
+  window.addEventListener("scroll", () => {
+    workspaceAligned = window.scrollY === workspaceScrollY;
+    if (draftInput) draftVisible = controlVisible(draftInput);
+  });
+  window.addEventListener("resize", () => {
+    if (!bodyPanel.classList.contains("editing")) return;
+    const toggle = byId("body-toggle");
+    if (toggle.hidden !== wideEditor.matches) {
+      toggle.hidden = wideEditor.matches;
+      setBodyExpanded(toggle.hidden || form.contains(document.activeElement) || !form.checkValidity());
+    } else updateStickyOffset();
+    if (draftInput && draftInput === document.activeElement) {
+      if (draftVisible && !controlVisible(draftInput))
+        draftInput.scrollIntoView({behavior:"instant",block:"center"});
+    } else if (workspaceAligned && (toggle.hidden || form.hidden) && !byId("detail").contains(document.activeElement)) {
+      alignWorkspace();
+    }
+  });
   const updateStickyOffset = () => {
     document.documentElement.style.setProperty("--body-panel-height", bodyPanel.offsetHeight + "px");
   };
@@ -1437,7 +1601,19 @@
       showTab(next);
     }
   });
-  byId("weight-panel").addEventListener("change", renderWeightPanel);
+  byId("rank-attribute").replaceChildren(...engine.attrs.map((attr, index) =>
+    new Option(attr.name, index, false, attr.name === "抢断")
+  ));
+  byId("weight-panel").addEventListener("change", e => {
+    if (e.target.matches('[name="breaker-ranking"], #type-ranking-tools select')) renderTypes();
+    renderWeightPanel();
+  });
+  byId("weight-ranking").addEventListener("click", e => {
+    const item = e.target.closest("[data-ranked-type]");
+    if (!item) return;
+    selectType(scan.types[Number(item.dataset.rankedType)]);
+    byId("weight-ranking").querySelector('[aria-pressed="true"]').focus({preventScroll:true});
+  });
   byId("copy-weight-matrix").addEventListener("click", copyWeightMatrix);
   form.addEventListener("submit", (e) => {
     e.preventDefault();
@@ -1469,6 +1645,20 @@
   });
   byId("detail").addEventListener("click", (e) => {
     const item = e.target.closest("button");
+    if (item?.matches(".medal-toggle")) {
+      const medals = byId(item.getAttribute("aria-controls"));
+      medals.hidden = !medals.hidden;
+      item.setAttribute("aria-expanded", String(!medals.hidden));
+    }
+    if (item?.hasAttribute("data-jump")) {
+      const lock = byId("detail").querySelector('[data-lock="' + item.dataset.jump + '"]');
+      lock.focus({preventScroll:true});
+      lock.scrollIntoView({behavior:"instant", block:"center"});
+    }
+    if (item?.matches(".back-overview")) {
+      byId("tab-editor").focus({preventScroll:true});
+      showTab(byId("tab-editor"));
+    }
     if (item?.hasAttribute("data-mode")) templateClick(item.dataset.mode);
     if (item?.hasAttribute("data-auto")) autoAdjust();
     if (item?.hasAttribute("data-reset")) {
@@ -1490,7 +1680,10 @@
   });
   byId("detail").addEventListener("input", (e) => {
     const input = e.target;
-    if (input.matches("[data-number], [data-slider], #breaker-budget")) draftInput = input;
+    if (input.matches("[data-number], [data-slider], #breaker-budget")) {
+      draftInput = input;
+      draftVisible = true;
+    }
     if (input.hasAttribute("data-slider") || input.hasAttribute("data-number"))
       previewEdit(input, Number(input.dataset.slider ?? input.dataset.number));
   });
@@ -1536,7 +1729,9 @@
       e.target.blur();
   });
   byId("workspace").hidden = true;
-  queueScan(0);
+  const linked = window.initBuildLibrary?.({capture, restore, feet});
+  window.initShareCard?.({capture, feet, getModel: () => scan});
+  if (!linked || !activeRestore) queueScan(0);
   if (location.protocol === "https:" || location.protocol === "http:") {
     fetch("/api/capabilities")
       .then((r) => (r.ok ? r.json() : null))

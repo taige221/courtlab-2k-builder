@@ -7,7 +7,7 @@ OUTPUT = ROOT / ".wrangler" / "courtlab-public"
 FILES = (
     "index.html", "engine.js", "data.js", "seeds.js", "badges-data.js",
     "default-results.js", "SOURCES.md", "assets/studio.js", "assets/studio.css",
-    "assets/basketball.jpg",
+    "assets/basketball.jpg", "assets/build-library.js", "assets/share-card.js",
 )
 
 
